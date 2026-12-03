@@ -10,6 +10,7 @@ export function toSiteContext(row: SiteRow): SiteContext {
     domain: row.domain,
     robots: row.robotsTxt === null ? null : parseRobots(row.robotsTxt),
     llmsPaths: row.llmsPaths,
+    humanAnalytics: row.humanAnalytics,
   };
 }
 
