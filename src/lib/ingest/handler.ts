@@ -1,18 +1,23 @@
 // src/lib/ingest/handler.ts
 import type { Db } from "@/db";
+import { ensureHumanPartitions } from "@/db/partitions";
 import type { AsnLookup } from "@/lib/agent-detect/asn";
+import { identifyAgent } from "@/lib/agent-detect/classify";
 import type { RangeIndex } from "@/lib/agent-detect/ranges";
+import { cleanHost, cleanPath, cleanUtm } from "@/lib/human/page";
+import { applyHumanLeave, insertHumanPageview } from "@/lib/human/store";
+import { parseUserAgent } from "@/lib/human/ua";
 import { originMatchesDomain } from "@/lib/sites/domain";
 import { clientIp, rateLimitKey } from "./client-ip";
 import { enrichServerBatch, enrichSnippetBatch, type EnrichContext, type SiteContext } from "./enrich";
 import type { RateLimiter } from "./rate-limit";
 import { collectBodySchema, MAX_BODY_BYTES, type CollectBody } from "./schema";
 import { bumpAiReferral, insertEvents } from "./store";
-import { utcDay } from "./visit";
+import { utcDay, visitId } from "./visit";
 
 export type IngestDeps = {
   db: Db;
-  config: { threshold: number; aiReferrals: boolean };
+  config: { threshold: number; aiReferrals: boolean; humanAnalytics: boolean };
   sitesByPublicKey: (key: string) => Promise<SiteContext | null>;
   sitesBySecretKey: (key: string) => Promise<SiteContext | null>;
   // A cached known site for a secret key, without a DB load (see createSiteCache's peek).
@@ -130,6 +135,42 @@ export async function handleCollect(req: Request, deps: IngestDeps): Promise<Res
       day: utcDay(now),
       source: body.source,
       landingPath: (body.path.split(/[?#]/)[0] || "/").slice(0, MAX_LANDING_PATH),
+    });
+    return reply(202, { accepted: 1 }, origin);
+  }
+
+  if (body.kind === "human_pageview" || body.kind === "human_leave") {
+    if (!deps.config.humanAnalytics || !site.humanAnalytics) return reply(202, { accepted: 0 }, origin);
+    if (body.kind === "human_leave") {
+      await applyHumanLeave(deps.db, {
+        siteId: site.id,
+        viewId: body.viewId,
+        engagedSeconds: body.engagedSeconds,
+        verdict: body.verdict,
+      });
+      return reply(202, { accepted: 1 }, origin);
+    }
+    const ip = clientIp(req.headers);
+    const userAgent = req.headers.get("user-agent") ?? "";
+    const ranges = await deps.ranges();
+    if (identifyAgent(userAgent) || (ip !== null && ranges.containsAny(ip))) return reply(202, { accepted: 0 }, origin);
+    const salt = await deps.salt(now);
+    const family = parseUserAgent(userAgent);
+    const country = ip ? (deps.asn()(ip)?.country ?? null) : null;
+    await ensureHumanPartitions(deps.db, now);
+    await insertHumanPageview(deps.db, {
+      teamId: site.teamId,
+      siteId: site.id,
+      ts: now,
+      viewId: body.viewId,
+      visitorHash: visitId(salt, site.id, ip ?? "", userAgent),
+      path: cleanPath(body.path),
+      referrerHost: cleanHost(body.referrerHost),
+      utmSource: cleanUtm(body.utmSource),
+      utmMedium: cleanUtm(body.utmMedium),
+      utmCampaign: cleanUtm(body.utmCampaign),
+      country,
+      ...family,
     });
     return reply(202, { accepted: 1 }, origin);
   }

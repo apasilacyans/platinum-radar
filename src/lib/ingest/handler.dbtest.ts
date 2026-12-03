@@ -21,14 +21,14 @@ before(async () => {
   site = { id: seeded.site.id, publicKey: seeded.publicKey, secretKey: seeded.secretKey };
 });
 after(() => pool.end());
-beforeEach(() => pool.query("DELETE FROM agent_events; DELETE FROM ai_referrals;"));
+beforeEach(() => pool.query("DELETE FROM agent_events; DELETE FROM ai_referrals; DELETE FROM human_pageviews;"));
 
 const asn: AsnLookup = (ip) => (ip.startsWith("81.") ? { asn: 3320, org: "DTAG Internet service provider operations", country: "DE" } : null);
 
 function deps(overrides: Partial<IngestDeps> = {}): IngestDeps {
   return {
     db,
-    config: { threshold: 70, aiReferrals: true },
+    config: { threshold: 70, aiReferrals: true, humanAnalytics: true },
     sitesByPublicKey: async (k) => {
       const r = await findSiteByPublicKey(db, k);
       return r ? toSiteContext(r) : null;
@@ -135,7 +135,7 @@ test("AI referrals are counted, and dropped when the setting is off", async () =
   assert.deepEqual(rows, [{ source: "chatgpt", landing_path: "/menu", count: 2 }]);
 
   await pool.query("DELETE FROM ai_referrals");
-  await handleCollect(post(body, origin), deps({ config: { threshold: 70, aiReferrals: false } }));
+  await handleCollect(post(body, origin), deps({ config: { threshold: 70, aiReferrals: false, humanAnalytics: true } }));
   ({ rows } = await pool.query("SELECT * FROM ai_referrals"));
   assert.equal(rows.length, 0);
 });
@@ -252,4 +252,77 @@ test("OPTIONS echoes the origin", () => {
   const res = handleCollectOptions(new Request("http://radar.test/api/collect", { method: "OPTIONS", headers: { origin: "https://example.com" } }));
   assert.equal(res.status, 204);
   assert.equal(res.headers.get("access-control-allow-origin"), "https://example.com");
+});
+
+const human = {
+  kind: "human_pageview" as const,
+  get key() {
+    return site.publicKey;
+  },
+  viewId: "a".repeat(32),
+  path: "/pricing?q=secret",
+  referrerHost: "ChatGPT.com",
+  utmSource: "chatgpt",
+  utmMedium: null,
+  utmCampaign: null,
+};
+
+test("a human page view stores a hash and no IP, and a leave updates it", async () => {
+  const origin = { origin: "https://example.com", "x-forwarded-for": "81.17.42.9", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0" };
+  const res = await handleCollect(post(human, origin), deps());
+  assert.equal(res.status, 202);
+  const stored = await pool.query("SELECT path, referrer_host, country, device, visitor_hash FROM human_pageviews");
+  assert.equal(stored.rows[0].path, "/pricing");
+  assert.equal(stored.rows[0].referrer_host, "chatgpt.com");
+  assert.equal(stored.rows[0].country, "DE");
+  assert.equal(stored.rows[0].device, "desktop");
+  assert.equal(stored.rows[0].visitor_hash.length, 32);
+  const dumped = JSON.stringify(stored.rows[0]);
+  assert.equal(dumped.includes("81.17.42.9"), false);
+
+  const leave = await handleCollect(
+    post({ kind: "human_leave", key: site.publicKey, viewId: human.viewId, engagedSeconds: 9, verdict: "human" }, origin),
+    deps(),
+  );
+  assert.equal(leave.status, 202);
+  const engaged = await pool.query("SELECT engaged_seconds FROM human_pageviews");
+  assert.equal(engaged.rows[0].engaged_seconds, 9);
+});
+
+test("a registry user agent and a vendor IP store no human row", async () => {
+  const origin = { origin: "https://example.com" };
+  const bot = await handleCollect(post(human, { ...origin, "user-agent": "GPTBot/1.2" }), deps());
+  assert.equal(bot.status, 202);
+  const vendor = await handleCollect(
+    post({ ...human, viewId: "b".repeat(32) }, { ...origin, "x-forwarded-for": "20.171.206.5", "user-agent": "Mozilla/5.0" }),
+    deps(),
+  );
+  assert.equal(vendor.status, 202);
+  const n = await pool.query("SELECT count(*)::int AS n FROM human_pageviews");
+  assert.equal(n.rows[0].n, 0);
+  const agents = await pool.query("SELECT count(*)::int AS n FROM agent_events");
+  assert.equal(agents.rows[0].n, 0);
+});
+
+test("human analytics off accepts the beacon and writes nothing", async () => {
+  const res = await handleCollect(
+    post(human, { origin: "https://example.com" }),
+    deps({ config: { threshold: 70, aiReferrals: true, humanAnalytics: false } }),
+  );
+  assert.equal(res.status, 202);
+  const n = await pool.query("SELECT count(*)::int AS n FROM human_pageviews");
+  assert.equal(n.rows[0].n, 0);
+});
+
+test("an unknown leave is 202 and writes nothing", async () => {
+  const res = await handleCollect(
+    post(
+      { kind: "human_leave", key: site.publicKey, viewId: "c".repeat(32), engagedSeconds: 3, verdict: "human" },
+      { origin: "https://example.com" },
+    ),
+    deps(),
+  );
+  assert.equal(res.status, 202);
+  const n = await pool.query("SELECT count(*)::int AS n FROM human_pageviews");
+  assert.equal(n.rows[0].n, 0);
 });
