@@ -89,3 +89,30 @@ test("a failed load is not cached", async () => {
   fail = false;
   assert.equal((await cache("k"))?.id, "site-k");
 });
+
+test("peek returns known sites without loading, and refreshes stale ones in the background", async () => {
+  let t = 0;
+  let exists = true;
+  const loads: string[] = [];
+  const cache = createSiteCache(
+    async (k) => {
+      loads.push(k);
+      return exists ? row(k) : null;
+    },
+    60_000,
+    () => t,
+  );
+  assert.equal(cache.peek("k"), undefined, "a miss never loads");
+  assert.deepEqual(loads, []);
+  await cache("k");
+  assert.equal(cache.peek("k")?.id, "site-k");
+  assert.deepEqual(loads, ["k"]);
+  await cache("gone-before");
+  assert.equal(cache.peek("gone-before")?.id, "site-gone-before");
+  exists = false;
+  t = 61_000;
+  assert.equal(cache.peek("k")?.id, "site-k", "a stale known site is served while it refreshes");
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(loads, ["k", "gone-before", "k"]);
+  assert.equal(cache.peek("k"), undefined, "a revoked key stops being served after the refresh");
+});

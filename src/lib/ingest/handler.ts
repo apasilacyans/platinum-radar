@@ -3,7 +3,7 @@ import type { Db } from "@/db";
 import type { AsnLookup } from "@/lib/agent-detect/asn";
 import type { RangeIndex } from "@/lib/agent-detect/ranges";
 import { originMatchesDomain } from "@/lib/sites/domain";
-import { clientIp } from "./client-ip";
+import { clientIp, rateLimitKey } from "./client-ip";
 import { enrichServerBatch, enrichSnippetBatch, type EnrichContext, type SiteContext } from "./enrich";
 import type { RateLimiter } from "./rate-limit";
 import { collectBodySchema, MAX_BODY_BYTES, type CollectBody } from "./schema";
@@ -15,6 +15,8 @@ export type IngestDeps = {
   config: { threshold: number; aiReferrals: boolean };
   sitesByPublicKey: (key: string) => Promise<SiteContext | null>;
   sitesBySecretKey: (key: string) => Promise<SiteContext | null>;
+  // A cached known site for a secret key, without a DB load (see createSiteCache's peek).
+  peekSecretKey?: (key: string) => SiteContext | undefined;
   ranges: () => Promise<RangeIndex>;
   asn: () => AsnLookup;
   salt: (now: Date) => Promise<string>;
@@ -63,35 +65,54 @@ async function enrichContext(site: SiteContext, deps: IngestDeps, now: Date): Pr
   return { site, ranges, asn: deps.asn(), salt, now };
 }
 
-export async function handleCollect(req: Request, deps: IngestDeps): Promise<Response> {
-  const ip = clientIp(req.headers);
-  if (ip && deps.ipLimiter && !deps.ipLimiter.take(ip)) return reply(429, { error: "rate_limited" });
-
+async function readJson(req: Request): Promise<{ body: CollectBody } | { error: Response }> {
   const text = await readBody(req, MAX_BODY_BYTES);
-  if (text === null) return reply(400, { error: "too_large" });
-
-  let body: CollectBody;
+  if (text === null) return { error: reply(400, { error: "too_large" }) };
   try {
     const parsed = collectBodySchema.safeParse(JSON.parse(text));
-    if (!parsed.success) return reply(400, { error: "invalid" });
-    body = parsed.data;
+    return parsed.success ? { body: parsed.data } : { error: reply(400, { error: "invalid" }) };
   } catch {
-    return reply(400, { error: "invalid_json" });
+    return { error: reply(400, { error: "invalid_json" }) };
   }
+}
 
+// Server collectors (Workers, WordPress hosts) share egress IPs with strangers, so a known
+// secret key is authenticated from the header first and only spends its own site's bucket.
+// Anything else spends a per-IP token before any key lookup, keeping floods off the database.
+async function handleServer(req: Request, key: string, ipAllowed: () => boolean, deps: IngestDeps): Promise<Response> {
+  let site: SiteContext | null | undefined = deps.peekSecretKey?.(key);
+  if (!site) {
+    if (!ipAllowed()) return reply(429, { error: "rate_limited" });
+    site = await deps.sitesBySecretKey(key);
+  }
+  if (!site) return reply(401, { error: "unknown_key" });
+  if (!deps.limiter.take(`${site.id}:sk`)) return reply(429, { error: "rate_limited" });
+  const read = await readJson(req);
+  if ("error" in read) return read.error;
+  if (read.body.kind !== "server") return reply(400, { error: "invalid" });
+  const now = deps.now();
+  const rows = enrichServerBatch(read.body, await enrichContext(site, deps, now));
+  await deps.ensurePartitions(now);
+  await insertEvents(deps.db, rows);
+  return reply(202, { accepted: rows.length });
+}
+
+export async function handleCollect(req: Request, deps: IngestDeps): Promise<Response> {
+  const ipKey = rateLimitKey(clientIp(req.headers));
+  const ipAllowed = () => !ipKey || !deps.ipLimiter || deps.ipLimiter.take(ipKey);
+
+  const auth = req.headers.get("authorization") ?? "";
+  const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (bearer.startsWith("sk_")) return handleServer(req, bearer, ipAllowed, deps);
+
+  if (!ipAllowed()) return reply(429, { error: "rate_limited" });
+  const read = await readJson(req);
+  if ("error" in read) return read.error;
+  const body = read.body;
   const now = deps.now();
 
-  if (body.kind === "server") {
-    const auth = req.headers.get("authorization") ?? "";
-    const key = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-    const site = key.startsWith("sk_") ? await deps.sitesBySecretKey(key) : null;
-    if (!site) return reply(401, { error: "unknown_key" });
-    if (!deps.limiter.take(`${site.id}:sk`)) return reply(429, { error: "rate_limited" });
-    const rows = enrichServerBatch(body, await enrichContext(site, deps, now));
-    await deps.ensurePartitions(now);
-    await insertEvents(deps.db, rows);
-    return reply(202, { accepted: rows.length });
-  }
+  // Server batches without a secret-key Bearer token.
+  if (body.kind === "server") return reply(401, { error: "unknown_key" });
 
   const origin = req.headers.get("origin");
   const site = body.key.startsWith("pk_") ? await deps.sitesByPublicKey(body.key) : null;

@@ -15,6 +15,10 @@ export function toSiteContext(row: SiteRow): SiteContext {
 
 type Entry<V> = { at: number; value: V };
 
+export type SiteCache = ((key: string) => Promise<SiteContext | null>) & {
+  peek(key: string): SiteContext | undefined;
+};
+
 // Map iteration follows insertion order, so re-inserting on a hit makes the first key the LRU.
 function lru<V>(max: number) {
   const map = new Map<string, Entry<V>>();
@@ -43,22 +47,16 @@ export function createSiteCache(
   ttlMs = 60_000,
   now: () => number = Date.now,
   opts: { maxEntries?: number; negativeTtlMs?: number } = {},
-): (key: string) => Promise<SiteContext | null> {
+): SiteCache {
   const maxEntries = opts.maxEntries ?? 10_000;
   const negativeTtlMs = opts.negativeTtlMs ?? 10_000;
   const known = lru<SiteContext>(maxEntries);
   const unknown = lru<null>(maxEntries);
   const inflight = new Map<string, Promise<SiteContext | null>>();
 
-  return async (key) => {
-    const t = now();
-    const hit = known.get(key);
-    if (hit && t - hit.at < ttlMs) return hit.value;
-    const miss = unknown.get(key);
-    if (miss && t - miss.at < negativeTtlMs) return null;
+  const refresh = (key: string): Promise<SiteContext | null> => {
     const pending = inflight.get(key);
     if (pending) return pending;
-
     const p = load(key)
       .then((row) => {
         const value = row ? toSiteContext(row) : null;
@@ -75,4 +73,25 @@ export function createSiteCache(
     inflight.set(key, p);
     return p;
   };
+
+  const lookup = async (key: string) => {
+    const t = now();
+    const hit = known.get(key);
+    if (hit && t - hit.at < ttlMs) return hit.value;
+    const miss = unknown.get(key);
+    if (miss && t - miss.at < negativeTtlMs) return null;
+    return refresh(key);
+  };
+
+  // A known site without a DB round trip, so authenticated traffic can skip pre-auth limits.
+  // A stale entry is still served while one background refresh runs, so a revoked key stops
+  // working after that refresh rather than staying cached forever.
+  const peek = (key: string): SiteContext | undefined => {
+    const hit = known.get(key);
+    if (!hit) return undefined;
+    if (now() - hit.at >= ttlMs) void refresh(key).catch(() => {});
+    return hit.value;
+  };
+
+  return Object.assign(lookup, { peek });
 }

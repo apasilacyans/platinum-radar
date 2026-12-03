@@ -9,7 +9,7 @@ import { findSiteByPublicKey, findSiteBySecretKey } from "@/lib/sites/repo";
 import { freshTestDb, seedSite } from "@/test/db";
 import { handleCollect, handleCollectOptions, type IngestDeps } from "./handler";
 import { createRateLimiter } from "./rate-limit";
-import { toSiteContext } from "./site-cache";
+import { createSiteCache, toSiteContext } from "./site-cache";
 
 let db: Db;
 let pool: Pool;
@@ -171,6 +171,53 @@ test("over the per-IP limit is 429 before any key lookup", async () => {
   assert.equal((await handleCollect(post(junk, from("81.17.42.9")), d)).status, 429);
   assert.equal(lookups, 1);
   assert.equal((await handleCollect(post(junk, from("81.17.42.10")), d)).status, 401, "other IPs are unaffected");
+});
+
+test("a per-IP flood of pk and junk from one IP does not 429 a valid sk batch from that IP", async () => {
+  const secretCache = createSiteCache((k) => findSiteBySecretKey(db, k));
+  const d = deps({
+    ipLimiter: createRateLimiter({ ratePerSec: 0.001, burst: 2 }),
+    sitesBySecretKey: secretCache,
+    peekSecretKey: secretCache.peek,
+  });
+  const x = { "x-forwarded-for": "81.17.42.9" };
+  const batch = { kind: "server", source: "worker", hits: [serverHit] };
+  assert.equal((await handleCollect(post(batch, { ...x, authorization: `Bearer ${site.secretKey}` }), d)).status, 202);
+  const junk = { ...snippet(), key: "pk_aaaaaaaaaaaaaaaaaaaaaaaa" };
+  for (let i = 0; i < 5; i++) await handleCollect(post(junk, { ...x, origin: "https://example.com" }), d);
+  await handleCollect(post("garbage", x), d);
+  assert.equal((await handleCollect(post(junk, { ...x, origin: "https://example.com" }), d)).status, 429, "the IP is exhausted");
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await handleCollect(post(batch, { ...x, authorization: `Bearer ${site.secretKey}` }), d)).status, 202);
+  }
+});
+
+test("unknown sk keys spend the per-IP bucket before any lookup", async () => {
+  let lookups = 0;
+  const d = deps({
+    ipLimiter: createRateLimiter({ ratePerSec: 0.001, burst: 2 }),
+    sitesBySecretKey: async () => {
+      lookups++;
+      return null;
+    },
+  });
+  const batch = { kind: "server", source: "worker", hits: [serverHit] };
+  const statuses: number[] = [];
+  for (let i = 0; i < 10; i++) {
+    const res = await handleCollect(post(batch, { "x-forwarded-for": "81.17.42.9", authorization: `Bearer sk_random${i}aaaaaaaaaaaaaaaaaa` }), d);
+    statuses.push(res.status);
+  }
+  assert.deepEqual(statuses, [401, 401, 429, 429, 429, 429, 429, 429, 429, 429]);
+  assert.equal(lookups, 2);
+});
+
+test("IPv6 clients share a per-IP bucket per /64", async () => {
+  const d = deps({ ipLimiter: createRateLimiter({ ratePerSec: 0.001, burst: 1 }) });
+  const junk = { ...snippet(), key: "pk_aaaaaaaaaaaaaaaaaaaaaaaa" };
+  const from = (ip: string) => ({ origin: "https://example.com", "x-forwarded-for": ip });
+  assert.equal((await handleCollect(post(junk, from("2001:db8:1:2::1")), d)).status, 401);
+  assert.equal((await handleCollect(post(junk, from("2001:db8:1:2:dead:beef:0:7")), d)).status, 429);
+  assert.equal((await handleCollect(post(junk, from("2001:db8:1:3::1")), d)).status, 401, "another /64 is unaffected");
 });
 
 test("a public key used as the Bearer token is 401", async () => {

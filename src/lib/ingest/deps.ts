@@ -16,11 +16,13 @@ export function ingestDeps(): IngestDeps {
   const database = db();
   const e = env();
   void startAsnLoad(e.DATA_DIR);
+  const secretKeys = createSiteCache((k) => findSiteBySecretKey(database, k));
   deps = {
     db: database,
     config: { threshold: e.DETECTION_THRESHOLD, aiReferrals: e.AI_REFERRALS === "on" },
     sitesByPublicKey: createSiteCache((k) => findSiteByPublicKey(database, k)),
-    sitesBySecretKey: createSiteCache((k) => findSiteBySecretKey(database, k)),
+    sitesBySecretKey: secretKeys,
+    peekSecretKey: secretKeys.peek,
     ranges: rangeIndexCache(database),
     asn: currentAsnLookup,
     salt: createSaltCache((now) => getDailySalt(database, now)),
