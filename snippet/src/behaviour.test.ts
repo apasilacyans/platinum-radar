@@ -67,7 +67,7 @@ test("untrusted clicks never count as pointer-less or centre clicks", () => {
 
 function watchWithStatic(staticScore: number, b: ReturnType<typeof createBehaviour>) {
   const session = createSession({
-    config: { endpoint: "https://radar.test/api/collect", threshold: 70, aiReferrals: false },
+    config: { endpoint: "https://radar.test/api/collect", threshold: 70, aiReferrals: false, humanAnalytics: false },
     key: "pk_test",
     staticScore,
     agentHint: null,
@@ -77,6 +77,7 @@ function watchWithStatic(staticScore: number, b: ReturnType<typeof createBehavio
     landingPath: "/",
     send: () => {},
     setTimer: () => {},
+    human: null,
   });
   session.updateBehaviour(b.score(), { ...b.signals() });
   return session.state();

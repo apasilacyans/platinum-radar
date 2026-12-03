@@ -3,6 +3,8 @@
 import { detectAiSource } from "./ai-source";
 import { createBehaviour } from "./behaviour";
 import { startCollecting } from "./collect";
+import { createEngagedTimer } from "./engaged";
+import { createViewId, referrerHost, utmFields } from "./human";
 import { agentHint, scoreStatic } from "./score";
 import { safe } from "./safe";
 import { createSession } from "./session";
@@ -23,6 +25,29 @@ import type { Config } from "./types";
       .then((signals) => {
         try {
           const behaviour = createBehaviour();
+          const human = config.humanAnalytics
+            ? (() => {
+                const bytes = new Uint8Array(16);
+                crypto.getRandomValues(bytes);
+                let i = 0;
+                const timer = createEngagedTimer(() => Date.now());
+                if (document.visibilityState === "visible") timer.show();
+                document.addEventListener(
+                  "visibilitychange",
+                  safe(() => {
+                    if (document.visibilityState === "visible") timer.show();
+                    else timer.hide();
+                  }),
+                );
+                return {
+                  viewId: createViewId(() => bytes[i++]),
+                  path: location.pathname.slice(0, 2048),
+                  referrerHost: referrerHost(document.referrer),
+                  ...utmFields(location.href),
+                  engagedSeconds: () => timer.seconds(),
+                };
+              })()
+            : null;
           const session = createSession({
             config,
             key,
@@ -36,6 +61,7 @@ import type { Config } from "./types";
             setTimer: (fn, ms) => {
               setTimeout(safe(fn), ms);
             },
+            human,
           });
           startCollecting(w, session, behaviour);
         } catch {}
