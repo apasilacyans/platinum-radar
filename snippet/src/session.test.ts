@@ -1,0 +1,98 @@
+// snippet/src/session.test.ts
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createSession, WATCH_MS, type SessionOptions } from "./session";
+import type { RadarEvent } from "./types";
+
+function setup(overrides: Partial<SessionOptions> = {}) {
+  const sent: Record<string, unknown>[] = [];
+  let timer: { fn: () => void; ms: number } | null = null;
+  let fingerprintCalls = 0;
+  const session = createSession({
+    config: { endpoint: "https://radar.test/api/collect", threshold: 70, aiReferrals: true },
+    key: "pk_test",
+    staticScore: 0,
+    agentHint: null,
+    fingerprint: () => {
+      fingerprintCalls++;
+      return { tz: "UTC" };
+    },
+    signals: { webdriver: false },
+    aiSource: null,
+    landingPath: "/menu",
+    send: (body) => sent.push(JSON.parse(body)),
+    setTimer: (fn, ms) => {
+      timer = { fn, ms };
+    },
+    ...overrides,
+  });
+  return { session, sent, fireTimer: () => timer?.fn(), timerMs: () => timer?.ms, fingerprintCalls: () => fingerprintCalls };
+}
+
+const ev = (i = 0): RadarEvent => ({ type: "pageview", t: i, path: "/", data: {} });
+
+test("a high static score sends right away, fingerprint only in the first batch", () => {
+  const { session, sent } = setup({ staticScore: 100 });
+  assert.equal(session.state(), "agent");
+  session.push(ev());
+  session.flush();
+  session.push(ev(1));
+  session.flush();
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[0].fingerprint, { tz: "UTC" });
+  assert.equal(sent[1].fingerprint, undefined);
+  assert.equal(sent[0].kind, "snippet");
+});
+
+test("while watching nothing is sent; crossing the threshold sends the buffer", () => {
+  const { session, sent } = setup({ staticScore: 50 });
+  session.push(ev());
+  session.flush();
+  assert.equal(sent.length, 0);
+  session.updateBehaviour(25, { clickWithoutPointer: true });
+  assert.equal(session.state(), "agent");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].score, 75);
+  assert.deepEqual(sent[0].signals, { webdriver: false, clickWithoutPointer: true });
+});
+
+test("a human sends nothing and the fingerprint is never computed", () => {
+  const { session, sent, fireTimer, timerMs, fingerprintCalls } = setup();
+  assert.equal(timerMs(), WATCH_MS);
+  session.push(ev());
+  fireTimer();
+  session.push(ev(1));
+  session.end();
+  assert.equal(session.state(), "human");
+  assert.equal(sent.length, 0);
+  assert.equal(fingerprintCalls(), 0);
+});
+
+test("a human from an AI answer sends exactly one ai_referral and nothing else", () => {
+  const { session, sent, fireTimer } = setup({ aiSource: "chatgpt" });
+  session.push(ev());
+  fireTimer();
+  session.end();
+  assert.deepEqual(sent, [{ kind: "ai_referral", key: "pk_test", source: "chatgpt", path: "/menu" }]);
+});
+
+test("leaving before the 20 seconds is treated as human", () => {
+  const { session, sent } = setup({ aiSource: "perplexity" });
+  session.end();
+  assert.equal(session.state(), "human");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].kind, "ai_referral");
+});
+
+test("AI referrals switched off send nothing", () => {
+  const { sent, fireTimer } = setup({ aiSource: "chatgpt", config: { endpoint: "x", threshold: 70, aiReferrals: false } });
+  fireTimer();
+  assert.equal(sent.length, 0);
+});
+
+test("batches split at 50 events and the buffer stops at 200", () => {
+  const { session, sent } = setup({ staticScore: 50 });
+  for (let i = 0; i < 250; i++) session.push(ev(i));
+  session.updateBehaviour(30, {});
+  assert.deepEqual(sent.map((b) => (b.events as unknown[]).length), [50, 50, 50, 50]);
+});
