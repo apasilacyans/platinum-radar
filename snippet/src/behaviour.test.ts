@@ -14,22 +14,34 @@ test("a click without pointer movement in the last 2 seconds adds 25", () => {
   assert.equal(b.score(), 25);
 });
 
-test("three dead-centre clicks in a pointer-less session add 20", () => {
+test("a Playwright-style session (pointer moves to the exact centre, then clicks, twice) adds 20", () => {
   const b = createBehaviour();
-  b.key(0, true);
-  b.click({ t: 100, x: 125, y: 110, rect, trusted: true });
-  b.click({ t: 200, x: 125.5, y: 110, rect, trusted: true });
+  b.move(1000);
+  b.click({ t: 1010, x: 125, y: 110, rect, trusted: true });
   assert.equal(b.score(), 0);
-  b.click({ t: 300, x: 125, y: 109.5, rect, trusted: true });
+  b.move(5000);
+  b.click({ t: 5010, x: 125.5, y: 109.5, rect, trusted: true });
+  assert.equal(b.signals().clickWithoutPointer, false);
   assert.equal(b.score(), 20);
 });
 
-test("dead-centre clicks after pointer movement add nothing", () => {
+test("centre clicks count only with pointer input in the 2 seconds before", () => {
   const b = createBehaviour();
   b.move(0);
-  for (const t of [100, 200, 300]) b.click({ t, x: 125, y: 110, rect, trusted: true });
-  assert.equal(b.score(), 0);
+  for (const t of [3000, 6000, 9000]) b.click({ t, x: 125, y: 110, rect, trusted: true });
+  assert.equal(b.signals().centreClicks, 0);
+  assert.equal(b.score(), 25, "only the pointer-less click signal");
 });
+
+for (const clicks of [2, 3, 10]) {
+  test(`a screen-reader session (${clicks} centre clicks, no pointer input) with one +25 static signal stays human`, () => {
+    const b = createBehaviour();
+    b.key(0, true);
+    for (let i = 0; i < clicks; i++) b.click({ t: 5000 + i * 3000, x: 125, y: 110, rect, trusted: true });
+    assert.ok(b.score() + 25 < 70, `score ${b.score() + 25}`);
+    assert.equal(watchWithStatic(25, b), "watching");
+  });
+}
 
 test("untrusted clicks and keys add 30", () => {
   const click = createBehaviour();
