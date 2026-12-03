@@ -31,11 +31,13 @@ export async function rebuildHumanDay(db: Db, pool: Pool, day: string): Promise<
   const start = utcDayStart(day);
   const end = new Date(start.getTime() + MS_PER_DAY);
   const client = await pool.connect();
+  let held = false;
   try {
     const locked = await client.query<{ locked: boolean }>("SELECT pg_try_advisory_lock($1) AS locked", [
       HUMAN_ROLLUP_LOCK,
     ]);
     if (!locked.rows[0].locked) return "busy";
+    held = true;
 
     const sites = await client.query<{ site_id: string }>(
       `SELECT DISTINCT site_id FROM human_pageviews WHERE ts >= $1 AND ts < $2
@@ -45,20 +47,33 @@ export async function rebuildHumanDay(db: Db, pool: Pool, day: string): Promise<
     );
 
     const tx = drizzle(client);
+    let committed = 0;
     for (const { site_id: siteId } of sites.rows) {
       try {
         await client.query("BEGIN");
         await replaceSiteDay(tx, siteId, day, start, end);
         await client.query("COMMIT");
+        committed += 1;
       } catch (err) {
         await client.query("ROLLBACK").catch(() => {});
         console.error("human rollup failed for site", siteId, err);
       }
     }
+    if (sites.rows.length > 0 && committed === 0) {
+      throw new Error("human rollup failed for every site");
+    }
     return "rebuilt";
   } finally {
-    await client.query("SELECT pg_advisory_unlock($1)", [HUMAN_ROLLUP_LOCK]).catch(() => {});
-    client.release();
+    let destroy: unknown;
+    if (held) {
+      try {
+        await client.query("SELECT pg_advisory_unlock($1)", [HUMAN_ROLLUP_LOCK]);
+      } catch (err) {
+        destroy = err;
+      }
+    }
+    if (destroy !== undefined) client.release(destroy instanceof Error ? destroy : true);
+    else client.release();
   }
 }
 
@@ -69,19 +84,17 @@ async function replaceSiteDay(
   start: Date,
   end: Date,
 ): Promise<void> {
-  const deleted = await tx
-    .delete(humanDaily)
-    .where(and(eq(humanDaily.siteId, siteId), eq(humanDaily.day, day)))
-    .returning({ teamId: humanDaily.teamId });
-  await tx.delete(humanDailyPages).where(and(eq(humanDailyPages.siteId, siteId), eq(humanDailyPages.day, day)));
-  await tx.delete(humanDailySources).where(and(eq(humanDailySources.siteId, siteId), eq(humanDailySources.day, day)));
-  await tx.delete(humanDailyCountries).where(and(eq(humanDailyCountries.siteId, siteId), eq(humanDailyCountries.day, day)));
-  await tx.delete(humanDailyDevices).where(and(eq(humanDailyDevices.siteId, siteId), eq(humanDailyDevices.day, day)));
-
   const raw = await tx
     .select()
     .from(humanPageviews)
     .where(and(eq(humanPageviews.siteId, siteId), gte(humanPageviews.ts, start), lt(humanPageviews.ts, end)));
+  if (raw.length === 0) return;
+
+  await tx.delete(humanDaily).where(and(eq(humanDaily.siteId, siteId), eq(humanDaily.day, day)));
+  await tx.delete(humanDailyPages).where(and(eq(humanDailyPages.siteId, siteId), eq(humanDailyPages.day, day)));
+  await tx.delete(humanDailySources).where(and(eq(humanDailySources.siteId, siteId), eq(humanDailySources.day, day)));
+  await tx.delete(humanDailyCountries).where(and(eq(humanDailyCountries.siteId, siteId), eq(humanDailyCountries.day, day)));
+  await tx.delete(humanDailyDevices).where(and(eq(humanDailyDevices.siteId, siteId), eq(humanDailyDevices.day, day)));
 
   const hits: HumanHit[] = raw.map((row) => ({
     ts: row.ts,
@@ -96,10 +109,7 @@ async function replaceSiteDay(
     engagedSeconds: row.engagedSeconds,
   }));
   const rollup = rollupHits(hits);
-  if (rollup.daily.pageviews === 0) return;
-
-  const teamId = raw[0]?.teamId ?? deleted[0]?.teamId;
-  if (!teamId) return;
+  const teamId = raw[0].teamId;
 
   await tx.insert(humanDaily).values({
     teamId,
@@ -176,7 +186,16 @@ export async function dropExpiredHumanPartitions(db: Db, now: Date): Promise<str
 
 export async function finalizeHumanYesterday(db: Db, pool: Pool, now: Date): Promise<void> {
   const yesterday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1));
-  await rebuildHumanDay(db, pool, utcDayString(yesterday));
+  const day = utcDayString(yesterday);
+  let result = await rebuildHumanDay(db, pool, day);
+  for (let retry = 0; retry < 3 && result === "busy"; retry++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    result = await rebuildHumanDay(db, pool, day);
+  }
+  if (result !== "rebuilt") {
+    console.error("human yesterday rollup skipped: lock busy");
+    return;
+  }
   await dropExpiredHumanPartitions(db, now);
 }
 
