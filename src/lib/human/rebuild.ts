@@ -1,6 +1,6 @@
 // src/lib/human/rebuild.ts
 import { and, eq, gte, lt, sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/node-postgres";
+import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import type { Db } from "@/db";
 import {
@@ -78,7 +78,7 @@ export async function rebuildHumanDay(db: Db, pool: Pool, day: string): Promise<
 }
 
 async function replaceSiteDay(
-  tx: ReturnType<typeof drizzle>,
+  tx: NodePgDatabase<Record<string, never>>,
   siteId: string,
   day: string,
   start: Date,
