@@ -1,7 +1,7 @@
 // src/lib/agent-detect/asn.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -106,4 +106,23 @@ test("a corrupt fresh cache triggers a download", async () => {
   const { dir } = await cacheDir(Buffer.from("not gzip"));
   const lookup = await loadAsnLookup(dir, { fetchImpl: async () => new Response(gzipSync(NEW_TSV)) });
   assert.equal(lookup("20.1.1.1")?.asn, 64501);
+});
+
+test("a leftover temp path from another process does not break the download", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const dir = await mkdtemp(path.join(tmpdir(), "radar-asn-"));
+  const file = path.join(dir, "ip2asn-combined.tsv.gz");
+  await mkdir(`${file}.tmp`);
+  const lookup = await loadAsnLookup(dir, { fetchImpl: async () => new Response(gzipSync(NEW_TSV)) });
+  assert.equal(lookup("20.1.1.1")?.asn, 64501);
+  assert.deepEqual(await readFile(file), gzipSync(NEW_TSV));
+});
+
+test("two concurrent downloads both succeed and leave no temp files", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "radar-asn-"));
+  const fetchImpl = async () => new Response(gzipSync(NEW_TSV));
+  const [a, b] = await Promise.all([loadAsnLookup(dir, { fetchImpl }), loadAsnLookup(dir, { fetchImpl })]);
+  assert.equal(a("20.1.1.1")?.asn, 64501);
+  assert.equal(b("20.1.1.1")?.asn, 64501);
+  assert.deepEqual(await readdir(dir), ["ip2asn-combined.tsv.gz"]);
 });

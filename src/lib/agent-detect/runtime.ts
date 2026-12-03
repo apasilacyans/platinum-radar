@@ -4,22 +4,26 @@ import { loadAsnLookup, NO_ASN, type AsnLookup } from "./asn";
 import { loadRangeIndex } from "./ip-lists";
 import { buildRangeIndex, type RangeIndex } from "./ranges";
 
-let asnLookup: AsnLookup = NO_ASN;
-let asnLoading: Promise<void> | null = null;
+// Next bundles instrumentation and each route separately, each with its own copy of this
+// module, so the loader state lives on globalThis: the startup load is the one routes use.
+type AsnState = { lookup: AsnLookup; loading: Promise<void> | null };
+const shared = globalThis as typeof globalThis & { __radarAsn?: AsnState };
+const asnState = (): AsnState => (shared.__radarAsn ??= { lookup: NO_ASN, loading: null });
 
 export function currentAsnLookup(): AsnLookup {
-  return asnLookup;
+  return asnState().lookup;
 }
 
 export function startAsnLoad(dataDir: string): Promise<void> {
-  asnLoading ??= loadAsnLookup(dataDir)
+  const state = asnState();
+  state.loading ??= loadAsnLookup(dataDir)
     .then((lookup) => {
-      asnLookup = lookup;
+      state.lookup = lookup;
     })
     .catch((err) => {
       console.error("ASN dataset could not be loaded", err);
     });
-  return asnLoading;
+  return state.loading;
 }
 
 export function rangeIndexCache(db: Db, ttlMs = 10 * 60_000): () => Promise<RangeIndex> {

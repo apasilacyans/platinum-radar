@@ -1,9 +1,11 @@
 // src/lib/agent-detect/asn.ts
 // Data: iptoasn.com ip2asn-combined (public domain). Columns:
 // range_start, range_end, AS_number, country_code, AS_description. AS 0 = not routed.
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { gunzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { gunzip as gunzipCallback } from "node:zlib";
 import ipaddr from "ipaddr.js";
 import { RADAR_USER_AGENT, type FetchLike } from "@/lib/http";
 import { parseIp } from "./ip";
@@ -90,15 +92,19 @@ function buildAsnIndex(text: string): { lookup: AsnLookup; rows: number } {
 
 // Throws on anything that is not a gzip of at least one routed row, so a bad
 // download or a corrupt cache file is never mistaken for real data.
-function parseAsnGzip(buf: Buffer): AsnLookup {
-  const { lookup, rows } = buildAsnIndex(gunzipSync(buf).toString("utf8"));
+// Decompression runs on the libuv pool so the event loop keeps serving while it runs;
+// parsing stays synchronous.
+const gunzip = promisify(gunzipCallback);
+
+async function parseAsnGzip(buf: Buffer): Promise<AsnLookup> {
+  const { lookup, rows } = buildAsnIndex((await gunzip(buf)).toString("utf8"));
   if (rows === 0) throw new Error("ASN dataset has no usable rows");
   return lookup;
 }
 
 async function readCachedLookup(file: string): Promise<AsnLookup | null> {
   try {
-    return parseAsnGzip(await readFile(file));
+    return await parseAsnGzip(await readFile(file));
   } catch {
     return null;
   }
@@ -126,10 +132,17 @@ export async function loadAsnLookup(
     });
     if (!res.ok) throw new Error(`ASN download returned ${res.status}`);
     const buf = Buffer.from(await res.arrayBuffer());
-    const lookup = parseAsnGzip(buf);
+    const lookup = await parseAsnGzip(buf);
     await mkdir(dataDir, { recursive: true });
-    await writeFile(`${file}.tmp`, buf);
-    await rename(`${file}.tmp`, file);
+    // Unique per writer, so concurrent loads (two processes, or two bundles) never share a temp file.
+    const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(tmp, buf);
+      await rename(tmp, file);
+    } catch (err) {
+      await rm(tmp, { force: true });
+      throw err;
+    }
     return lookup;
   } catch (err) {
     console.warn("ASN dataset download failed; using the cached copy if there is one", err);
