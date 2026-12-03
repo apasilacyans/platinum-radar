@@ -20,7 +20,8 @@ export const EVENT_TYPES = [
   "leave",
 ] as const;
 
-const publicKey = z.string().regex(/^pk_[A-Za-z0-9_-]{16,64}$/);
+// Either key shape parses, so a secret key pasted into a snippet is refused as 401, not 400.
+const publicKey = z.string().regex(/^(pk|sk)_[A-Za-z0-9_-]{16,64}$/);
 const path = z.string().min(1).max(2048);
 const t = z.number().finite();
 const data = z.record(z.string(), z.unknown());

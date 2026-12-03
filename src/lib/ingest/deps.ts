@@ -25,6 +25,7 @@ export function ingestDeps(): IngestDeps {
     asn: currentAsnLookup,
     salt: createSaltCache((now) => getDailySalt(database, now)),
     limiter: createRateLimiter({ ratePerSec: 100, burst: 100 }),
+    ipLimiter: createRateLimiter({ ratePerSec: 50, burst: 100, maxKeys: 50_000 }),
     ensurePartitions: createPartitionGuard(database),
     now: () => new Date(),
   };

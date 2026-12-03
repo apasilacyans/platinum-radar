@@ -16,7 +16,12 @@ test("accepts the three body kinds", () => {
 test("rejects 51 events, an unknown event type, and a bad key", () => {
   assert.equal(collectBodySchema.safeParse({ ...snippet, events: Array(51).fill(event) }).success, false);
   assert.equal(collectBodySchema.safeParse({ ...snippet, events: [{ ...event, type: "hover" }] }).success, false);
-  assert.equal(collectBodySchema.safeParse({ ...snippet, key: "sk_abcdefghijklmnopqrstuvwx" }).success, false);
+  assert.equal(collectBodySchema.safeParse({ ...snippet, key: "xk_abcdefghijklmnopqrstuvwx" }).success, false);
+  assert.equal(collectBodySchema.safeParse({ ...snippet, key: "pk_short" }).success, false);
+});
+
+test("a secret-key shape parses so the handler can refuse it with 401", () => {
+  assert.equal(collectBodySchema.safeParse({ ...snippet, key: "sk_abcdefghijklmnopqrstuvwx" }).success, true);
 });
 
 test("rejects an unknown AI source and an unknown kind", () => {

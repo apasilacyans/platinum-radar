@@ -19,15 +19,19 @@ export type IngestDeps = {
   asn: () => AsnLookup;
   salt: (now: Date) => Promise<string>;
   limiter: RateLimiter;
+  // Checked before any key lookup, so unauthenticated floods never reach the database.
+  ipLimiter?: RateLimiter;
   ensurePartitions: (now: Date) => Promise<void>;
   now: () => Date;
 };
+
+// Each distinct landing path is its own ai_referrals row, so its length bounds row size.
+const MAX_LANDING_PATH = 512;
 
 function reply(status: number, body: unknown, origin: string | null = null): Response {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (origin) {
     headers["access-control-allow-origin"] = origin;
-    headers["access-control-allow-credentials"] = "true";
     headers.vary = "Origin";
   }
   return new Response(JSON.stringify(body), { status, headers });
@@ -60,6 +64,9 @@ async function enrichContext(site: SiteContext, deps: IngestDeps, now: Date): Pr
 }
 
 export async function handleCollect(req: Request, deps: IngestDeps): Promise<Response> {
+  const ip = clientIp(req.headers);
+  if (ip && deps.ipLimiter && !deps.ipLimiter.take(ip)) return reply(429, { error: "rate_limited" });
+
   const text = await readBody(req, MAX_BODY_BYTES);
   if (text === null) return reply(400, { error: "too_large" });
 
@@ -79,7 +86,7 @@ export async function handleCollect(req: Request, deps: IngestDeps): Promise<Res
     const key = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
     const site = key.startsWith("sk_") ? await deps.sitesBySecretKey(key) : null;
     if (!site) return reply(401, { error: "unknown_key" });
-    if (!deps.limiter.take(site.id)) return reply(429, { error: "rate_limited" });
+    if (!deps.limiter.take(`${site.id}:sk`)) return reply(429, { error: "rate_limited" });
     const rows = enrichServerBatch(body, await enrichContext(site, deps, now));
     await deps.ensurePartitions(now);
     await insertEvents(deps.db, rows);
@@ -87,10 +94,11 @@ export async function handleCollect(req: Request, deps: IngestDeps): Promise<Res
   }
 
   const origin = req.headers.get("origin");
-  const site = await deps.sitesByPublicKey(body.key);
+  const site = body.key.startsWith("pk_") ? await deps.sitesByPublicKey(body.key) : null;
   if (!site) return reply(401, { error: "unknown_key" });
   if (!originMatchesDomain(origin, site.domain)) return reply(403, { error: "origin_mismatch" });
-  if (!deps.limiter.take(site.id)) return reply(429, { error: "rate_limited" }, origin);
+  // The public key is in every page's HTML, so its bucket must not starve the secret-key path.
+  if (!deps.limiter.take(`${site.id}:pk`)) return reply(429, { error: "rate_limited" }, origin);
 
   if (body.kind === "ai_referral") {
     // Anonymous count only: no IP, no visit ID, no fingerprint.
@@ -100,7 +108,7 @@ export async function handleCollect(req: Request, deps: IngestDeps): Promise<Res
       siteId: site.id,
       day: utcDay(now),
       source: body.source,
-      landingPath: body.path.split(/[?#]/)[0] || "/",
+      landingPath: (body.path.split(/[?#]/)[0] || "/").slice(0, MAX_LANDING_PATH),
     });
     return reply(202, { accepted: 1 }, origin);
   }
@@ -123,7 +131,7 @@ export function handleCollectOptions(req: Request): Response {
   return new Response(null, {
     status: 204,
     headers: {
-      ...(origin ? { "access-control-allow-origin": origin, "access-control-allow-credentials": "true", vary: "Origin" } : {}),
+      ...(origin ? { "access-control-allow-origin": origin, vary: "Origin" } : {}),
       "access-control-allow-methods": "POST, OPTIONS",
       "access-control-allow-headers": "content-type",
       "access-control-max-age": "86400",

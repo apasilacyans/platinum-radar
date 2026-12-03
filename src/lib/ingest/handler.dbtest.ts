@@ -147,6 +147,60 @@ test("over the rate limit is 429", async () => {
   assert.equal((await handleCollect(post(snippet(), origin), d)).status, 429);
 });
 
+test("a public-key flood does not rate-limit the secret-key path", async () => {
+  const d = deps({ limiter: createRateLimiter({ ratePerSec: 0.001, burst: 1 }) });
+  const origin = { origin: "https://example.com" };
+  assert.equal((await handleCollect(post(snippet(), origin), d)).status, 202);
+  assert.equal((await handleCollect(post(snippet(), origin), d)).status, 429);
+  const server = await handleCollect(post({ kind: "server", source: "worker", hits: [serverHit] }, { authorization: `Bearer ${site.secretKey}` }), d);
+  assert.equal(server.status, 202);
+});
+
+test("over the per-IP limit is 429 before any key lookup", async () => {
+  let lookups = 0;
+  const d = deps({
+    ipLimiter: createRateLimiter({ ratePerSec: 0.001, burst: 1 }),
+    sitesByPublicKey: async () => {
+      lookups++;
+      return null;
+    },
+  });
+  const from = (ip: string) => ({ origin: "https://example.com", "x-forwarded-for": ip });
+  const junk = { ...snippet(), key: "pk_aaaaaaaaaaaaaaaaaaaaaaaa" };
+  assert.equal((await handleCollect(post(junk, from("81.17.42.9")), d)).status, 401);
+  assert.equal((await handleCollect(post(junk, from("81.17.42.9")), d)).status, 429);
+  assert.equal(lookups, 1);
+  assert.equal((await handleCollect(post(junk, from("81.17.42.10")), d)).status, 401, "other IPs are unaffected");
+});
+
+test("a public key used as the Bearer token is 401", async () => {
+  const res = await handleCollect(post({ kind: "server", source: "worker", hits: [serverHit] }, { authorization: `Bearer ${site.publicKey}` }), deps());
+  assert.equal(res.status, 401);
+  assert.equal(await count(), 0);
+});
+
+test("a secret key in a snippet body is 401", async () => {
+  const res = await handleCollect(post({ ...snippet(), key: site.secretKey }, { origin: "https://example.com" }), deps());
+  assert.equal(res.status, 401);
+  assert.equal(await count(), 0);
+});
+
+test("CORS replies do not allow credentials", async () => {
+  const res = await handleCollect(post(snippet(), { origin: "https://example.com" }), deps());
+  assert.equal(res.headers.get("access-control-allow-origin"), "https://example.com");
+  assert.equal(res.headers.get("access-control-allow-credentials"), null);
+  const pre = handleCollectOptions(new Request("http://radar.test/api/collect", { method: "OPTIONS", headers: { origin: "https://example.com" } }));
+  assert.equal(pre.headers.get("access-control-allow-credentials"), null);
+});
+
+test("an AI referral landing path is capped at 512 characters", async () => {
+  const long = `/${"p".repeat(1500)}`;
+  const res = await handleCollect(post({ kind: "ai_referral", key: site.publicKey, source: "chatgpt", path: long }, { origin: "https://example.com" }), deps());
+  assert.equal(res.status, 202);
+  const { rows } = await pool.query("SELECT landing_path FROM ai_referrals");
+  assert.equal(rows[0].landing_path.length, 512);
+});
+
 test("OPTIONS echoes the origin", () => {
   const res = handleCollectOptions(new Request("http://radar.test/api/collect", { method: "OPTIONS", headers: { origin: "https://example.com" } }));
   assert.equal(res.status, 204);
