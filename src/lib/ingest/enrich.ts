@@ -63,6 +63,8 @@ const IP_CANDIDATE = /\[[0-9A-Fa-f:.]+\](?::\d+)?|[0-9A-Fa-f:.]{3,}/g;
 const IPV4_ANYWHERE = /(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d./])/g;
 const WITH_PORT = /^\[([0-9A-Fa-f:.]+)\](?::\d+)?$|^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/;
 const MAX_CF_DEPTH = 4;
+// Version strings such as `Chrome/120.0.0.0` are valid IPv4 literals; these never carry a client IP.
+const VERSION_HEADER = /^(user-agent$|sec-ch-ua)/;
 const CREDENTIAL_HEADER = /(^|-)(api-?key|auth|token|secret|session|csrf|xsrf|password)(-|$)/i;
 const PRECISE_CF_FIELDS = ["city", "postalCode", "latitude", "longitude", "metroCode", "region", "regionCode", "timezone"];
 const MAX_UA_CHARS = 1024;
@@ -100,8 +102,13 @@ function truncateToken(token: string): string {
   return head ? head + token.slice(trimmed.length) : token;
 }
 
+// Zero-padded octets (`081.017.042.009`) fail the strict parser; read them as decimal.
+const unpadded = (ip: string) => ip.split(".").map((n) => String(Number(n))).join(".");
+
 export function scrubIps(value: string): string {
-  return value.replace(IP_CANDIDATE, truncateToken).replace(IPV4_ANYWHERE, (ip) => truncateIp(ip) ?? ip);
+  return value
+    .replace(IP_CANDIDATE, truncateToken)
+    .replace(IPV4_ANYWHERE, (ip) => truncateIp(ip) ?? truncateIp(unpadded(ip)) ?? ip);
 }
 
 function scrubCfValue(value: unknown, depth: number): unknown {
@@ -117,7 +124,7 @@ function storableHeaders(raw: Record<string, string>, keepFull: boolean): Record
     const k = name.toLowerCase();
     if (STRIPPED_HEADERS.has(k) || CREDENTIAL_HEADER.test(k)) continue;
     const v = k === "user-agent" ? value.slice(0, MAX_UA_CHARS) : value;
-    headers[k] = keepFull ? v : scrubIps(v);
+    headers[k] = keepFull || VERSION_HEADER.test(k) ? v : scrubIps(v);
   }
   return headers;
 }

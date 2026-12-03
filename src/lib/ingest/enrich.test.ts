@@ -116,6 +116,21 @@ test("IPs inside unlisted header values are truncated when the IP is truncated",
   assert.deepEqual((row.raw as { cf: unknown }).cf, { asn: 3320, clientTrustScore: 5, tlsClientAuth: { certIssuerDN: "", certPresented: "0", ip: "81.17.42.0/24" }, edgeIp: "2001:db8:1::/48" });
 });
 
+test("version strings in user agents and client hints are not scrubbed; leading-zero IPv4 is", () => {
+  const ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 GPTBot/1.2";
+  const headers = {
+    "User-Agent": ua,
+    "Sec-CH-UA-Full-Version-List": '"Chromium";v="120.0.0.0", "Not_A Brand";v="8.0.0.0"',
+    "X-Padded-Client": "081.017.042.009",
+  };
+  const [row] = enrichServerBatch(server({ ...hit("GPTBot/1.2", "81.17.42.9"), headers }), ctx);
+  assert.deepEqual(headersOf(row), {
+    "user-agent": ua,
+    "sec-ch-ua-full-version-list": '"Chromium";v="120.0.0.0", "Not_A Brand";v="8.0.0.0"',
+    "x-padded-client": "81.17.42.0/24",
+  });
+});
+
 test("header and cf values are kept as-is when the full IP is kept", () => {
   const headers = { "User-Agent": "GPTBot/1.2", Via: "1.1 20.171.206.5:3128", "X-Origin-V6": "2001:0db8:0001:0002:0000:0000:0000:0005" };
   const cf = { asn: 8075, edge: { ip: "20.171.206.5" } };
