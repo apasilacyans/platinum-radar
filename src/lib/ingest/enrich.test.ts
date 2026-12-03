@@ -83,6 +83,47 @@ test("forwarded-IP and credential-like headers are never stored", () => {
   assert.deepEqual(Object.keys(headers).sort(), ["accept-language", "user-agent"]);
 });
 
+const headersOf = (row: { raw: unknown }) => (row.raw as { headers: Record<string, string> }).headers;
+
+test("more forwarded-IP header names are never stored", () => {
+  const names = ["Client-IP", "X-Forwarded", "Forwarded-For", "X-Originating-IP", "X-Remote-IP", "X-Remote-Addr", "X-Azure-ClientIP", "X-Azure-SocketIP", "DO-Connecting-IP", "Fly-Client-IP", "X-NF-Client-Connection-IP", "X-Vercel-Forwarded-For", "X-AppEngine-User-IP"];
+  const headers = Object.fromEntries([["User-Agent", "GPTBot/1.2"], ...names.map((n) => [n, "81.17.42.9"])]);
+  const [row] = enrichServerBatch(server({ ...hit("GPTBot/1.2", "81.17.42.9"), headers }), ctx);
+  assert.deepEqual(Object.keys(headersOf(row)), ["user-agent"]);
+});
+
+test("IPs inside unlisted header values are truncated when the IP is truncated", () => {
+  const headers = {
+    "User-Agent": "GPTBot/1.2",
+    "X-Azure-ClientIP-Custom": "81.17.42.9",
+    Via: "1.1 81.17.42.9:3128 (squid), 1.0 proxy[2001:db8:1:2::7]",
+    "X-Hop-Chain": "for=81.17.42.9, 81.17.43.10;for=\"[2001:db8:1:2::6]:4711\" by=::ffff:81.17.44.11",
+    "X-Origin-V6": "2001:0db8:0001:0002:0000:0000:0000:0005",
+    "X-Edge": "cache81.17.42.9",
+    Accept: "text/html; q=0.9",
+  };
+  const cf = { asn: 3320, clientTrustScore: 5, tlsClientAuth: { certIssuerDN: "", certPresented: "0", ip: "81.17.42.9" }, edgeIp: "[2001:db8:1:2::8]" };
+  const [row] = enrichServerBatch(server({ ...hit("GPTBot/1.2", "81.17.42.9"), headers, cf }), ctx);
+  assert.deepEqual(headersOf(row), {
+    "user-agent": "GPTBot/1.2",
+    "x-azure-clientip-custom": "81.17.42.0/24",
+    via: "1.1 81.17.42.0/24 (squid), 1.0 proxy2001:db8:1::/48",
+    "x-hop-chain": "for=81.17.42.0/24, 81.17.43.0/24;for=\"2001:db8:1::/48\" by=81.17.44.0/24",
+    "x-origin-v6": "2001:db8:1::/48",
+    "x-edge": "cache81.17.42.0/24",
+    accept: "text/html; q=0.9",
+  });
+  assert.deepEqual((row.raw as { cf: unknown }).cf, { asn: 3320, clientTrustScore: 5, tlsClientAuth: { certIssuerDN: "", certPresented: "0", ip: "81.17.42.0/24" }, edgeIp: "2001:db8:1::/48" });
+});
+
+test("header and cf values are kept as-is when the full IP is kept", () => {
+  const headers = { "User-Agent": "GPTBot/1.2", Via: "1.1 20.171.206.5:3128", "X-Origin-V6": "2001:0db8:0001:0002:0000:0000:0000:0005" };
+  const cf = { asn: 8075, edge: { ip: "20.171.206.5" } };
+  const [row] = enrichServerBatch(server({ ...hit("GPTBot/1.2", "20.171.206.5"), headers, cf }), ctx);
+  assert.deepEqual(headersOf(row), { "user-agent": "GPTBot/1.2", via: "1.1 20.171.206.5:3128", "x-origin-v6": "2001:0db8:0001:0002:0000:0000:0000:0005" });
+  assert.deepEqual((row.raw as { cf: unknown }).cf, cf);
+});
+
 test("precise Cloudflare location is dropped only when the IP is truncated", () => {
   const cf = { asn: 3320, country: "DE", city: "Berlin", postalCode: "10115", latitude: "52.5", longitude: "13.4", metroCode: "1", region: "Berlin", regionCode: "BE", timezone: "Europe/Berlin", colo: "FRA" };
   const [home] = enrichServerBatch(server({ ...hit("GPTBot/1.2", "81.17.42.9"), cf }), ctx);

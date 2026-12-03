@@ -3,7 +3,7 @@ import type { agentEvents } from "@/db/events";
 import type { AsnLookup } from "@/lib/agent-detect/asn";
 import { identifyAgent, productToken } from "@/lib/agent-detect/classify";
 import { isHostingNetwork, storableIp } from "@/lib/agent-detect/hosting";
-import { normalizeIp } from "@/lib/agent-detect/ip";
+import { normalizeIp, truncateIp } from "@/lib/agent-detect/ip";
 import { isLlmsPath } from "@/lib/agent-detect/llms";
 import type { RangeIndex } from "@/lib/agent-detect/ranges";
 import { isAllowed, type RobotsGroup } from "@/lib/agent-detect/robots";
@@ -42,7 +42,27 @@ const STRIPPED_HEADERS = new Set([
   "fastly-client-ip",
   "x-original-forwarded-for",
   "x-envoy-external-address",
+  "client-ip",
+  "x-forwarded",
+  "forwarded-for",
+  "x-originating-ip",
+  "x-remote-ip",
+  "x-remote-addr",
+  "x-azure-clientip",
+  "x-azure-socketip",
+  "do-connecting-ip",
+  "fly-client-ip",
+  "x-nf-client-connection-ip",
+  "x-vercel-forwarded-for",
+  "x-appengine-user-ip",
+  "x-proxyuser-ip",
 ]);
+// Name lists cannot be complete, so when the IP is truncated every IP literal in a stored value
+// is truncated too: bare, bracketed, with a port, or inside Forwarded/Via-style lists.
+const IP_CANDIDATE = /\[[0-9A-Fa-f:.]+\](?::\d+)?|[0-9A-Fa-f:.]{3,}/g;
+const IPV4_ANYWHERE = /(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d./])/g;
+const WITH_PORT = /^\[([0-9A-Fa-f:.]+)\](?::\d+)?$|^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/;
+const MAX_CF_DEPTH = 4;
 const CREDENTIAL_HEADER = /(^|-)(api-?key|auth|token|secret|session|csrf|xsrf|password)(-|$)/i;
 const PRECISE_CF_FIELDS = ["city", "postalCode", "latitude", "longitude", "metroCode", "region", "regionCode", "timezone"];
 const MAX_UA_CHARS = 1024;
@@ -69,12 +89,35 @@ function networkFields(ip: string | null, inVendorRange: boolean, asn: AsnLookup
   };
 }
 
-function storableHeaders(raw: Record<string, string>): Record<string, string> {
+function truncateToken(token: string): string {
+  const direct = truncateIp(token);
+  if (direct) return direct;
+  const m = WITH_PORT.exec(token);
+  const inner = m && truncateIp(m[1] ?? m[2]);
+  if (inner) return inner;
+  const trimmed = token.replace(/[.:]+$/, "");
+  const head = trimmed !== token && truncateIp(trimmed);
+  return head ? head + token.slice(trimmed.length) : token;
+}
+
+export function scrubIps(value: string): string {
+  return value.replace(IP_CANDIDATE, truncateToken).replace(IPV4_ANYWHERE, (ip) => truncateIp(ip) ?? ip);
+}
+
+function scrubCfValue(value: unknown, depth: number): unknown {
+  if (typeof value === "string") return scrubIps(value);
+  if (depth >= MAX_CF_DEPTH || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((v) => scrubCfValue(v, depth + 1));
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubCfValue(v, depth + 1)]));
+}
+
+function storableHeaders(raw: Record<string, string>, keepFull: boolean): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(raw)) {
     const k = name.toLowerCase();
     if (STRIPPED_HEADERS.has(k) || CREDENTIAL_HEADER.test(k)) continue;
-    headers[k] = k === "user-agent" ? value.slice(0, MAX_UA_CHARS) : value;
+    const v = k === "user-agent" ? value.slice(0, MAX_UA_CHARS) : value;
+    headers[k] = keepFull ? v : scrubIps(v);
   }
   return headers;
 }
@@ -91,7 +134,11 @@ function robotsMemo(robots: RobotsGroup[] | null) {
 
 function storableCf(cf: Record<string, unknown> | null, keepFull: boolean): Record<string, unknown> | null {
   if (!cf || keepFull) return cf;
-  return Object.fromEntries(Object.entries(cf).filter(([k]) => !PRECISE_CF_FIELDS.includes(k)));
+  return Object.fromEntries(
+    Object.entries(cf)
+      .filter(([k]) => !PRECISE_CF_FIELDS.includes(k))
+      .map(([k, v]) => [k, scrubCfValue(v, 1)]),
+  );
 }
 
 export function enrichSnippetBatch(
@@ -157,7 +204,7 @@ export function enrichServerBatch(batch: ServerBatch, ctx: EnrichContext): Event
       isLlms: isLlmsPath(h.path, ctx.site.llmsPaths),
       raw: {
         method: h.method,
-        headers: storableHeaders(h.headers),
+        headers: storableHeaders(h.headers, net.keepFull),
         status: h.status,
         bytes: h.bytes,
         ttfbMs: h.ttfbMs,
