@@ -47,15 +47,19 @@ export function createBehaviour(): Behaviour {
       lastInput = t;
       moved = true;
     },
+    // Host pages call el.click() themselves, so only trusted clicks say anything about pointers.
     click(c) {
-      if (!c.trusted) untrusted = true;
+      if (!c.trusted) {
+        untrusted = true;
+        return;
+      }
       if (c.t - lastInput > 2000) clickWithoutPointer = true;
       const cx = c.rect.left + c.rect.width / 2;
       const cy = c.rect.top + c.rect.height / 2;
       if (Math.abs(c.x - cx) <= 1 && Math.abs(c.y - cy) <= 1) centreClicks++;
     },
-    scroll(y, trusted, t = Date.now()) {
-      if (!trusted) untrusted = true;
+    // Pages dispatch synthetic scroll events for lazy loading, so scroll never sets `untrusted`.
+    scroll(y, _trusted, t = Date.now()) {
       if (lastY !== null && y !== lastY) {
         const delta = Math.abs(y - lastY);
         sameDeltas = delta === lastDelta ? sameDeltas + 1 : 1;
@@ -73,7 +77,10 @@ export function createBehaviour(): Behaviour {
     signals,
     score() {
       const s = signals();
-      return (s.clickWithoutPointer ? 25 : 0) + (s.centreClicks >= 2 ? 20 : 0) + (s.untrusted ? 30 : 0) + (s.uniformScroll ? 15 : 0) + (s.fastKeys ? 25 : 0);
+      // Screen readers click at the exact centre with no pointer or key, so with +25 for a
+      // pointer-less click and one +25 static signal, two centre clicks must stay below 70.
+      // Centre clicks therefore count only from the third, and only with no pointer movement.
+      return (s.clickWithoutPointer ? 25 : 0) + (s.centreClicks >= 3 && !moved ? 20 : 0) + (s.untrusted ? 30 : 0) + (s.uniformScroll ? 15 : 0) + (s.fastKeys ? 25 : 0);
     },
   };
 }

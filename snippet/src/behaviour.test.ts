@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createBehaviour } from "./behaviour";
+import { createSession } from "./session";
 
 const rect = { left: 100, top: 100, width: 50, height: 20 };
 
@@ -13,19 +14,77 @@ test("a click without pointer movement in the last 2 seconds adds 25", () => {
   assert.equal(b.score(), 25);
 });
 
-test("two clicks dead centre add 20", () => {
+test("three dead-centre clicks in a pointer-less session add 20", () => {
   const b = createBehaviour();
-  b.move(0);
+  b.key(0, true);
   b.click({ t: 100, x: 125, y: 110, rect, trusted: true });
-  assert.equal(b.score(), 0);
   b.click({ t: 200, x: 125.5, y: 110, rect, trusted: true });
+  assert.equal(b.score(), 0);
+  b.click({ t: 300, x: 125, y: 109.5, rect, trusted: true });
   assert.equal(b.score(), 20);
 });
 
-test("untrusted events add 30", () => {
+test("dead-centre clicks after pointer movement add nothing", () => {
+  const b = createBehaviour();
+  b.move(0);
+  for (const t of [100, 200, 300]) b.click({ t, x: 125, y: 110, rect, trusted: true });
+  assert.equal(b.score(), 0);
+});
+
+test("untrusted clicks and keys add 30", () => {
+  const click = createBehaviour();
+  click.click({ t: 100, x: 0, y: 0, rect, trusted: false });
+  assert.equal(click.score(), 30);
+  const key = createBehaviour();
+  key.key(100, false);
+  assert.equal(key.score(), 30);
+});
+
+test("an untrusted scroll adds nothing (pages dispatch them for lazy loading)", () => {
   const b = createBehaviour();
   b.scroll(100, false);
-  assert.equal(b.score(), 30);
+  assert.equal(b.signals().untrusted, false);
+  assert.equal(b.score(), 0);
+});
+
+test("untrusted clicks never count as pointer-less or centre clicks", () => {
+  const b = createBehaviour();
+  for (const t of [3000, 3100, 3200]) b.click({ t, x: 125, y: 110, rect, trusted: false });
+  assert.deepEqual(b.signals(), { clickWithoutPointer: false, centreClicks: 0, untrusted: true, uniformScroll: false, fastKeys: false });
+});
+
+function watchWithStatic(staticScore: number, b: ReturnType<typeof createBehaviour>) {
+  const session = createSession({
+    config: { endpoint: "https://radar.test/api/collect", threshold: 70, aiReferrals: false },
+    key: "pk_test",
+    staticScore,
+    agentHint: null,
+    fingerprint: () => ({}),
+    signals: {},
+    aiSource: null,
+    landingPath: "/",
+    send: () => {},
+    setTimer: () => {},
+  });
+  session.updateBehaviour(b.score(), { ...b.signals() });
+  return session.state();
+}
+
+test("a human on a page whose script calls el.click() and dispatches a synthetic scroll stays human", () => {
+  const b = createBehaviour();
+  b.click({ t: 500, x: 0, y: 0, rect, trusted: false });
+  b.scroll(0, false, 600);
+  b.scroll(0, false, 700);
+  assert.ok(b.score() + 25 < 70, `score ${b.score() + 25}`);
+  assert.equal(watchWithStatic(25, b), "watching");
+});
+
+test("a screen-reader user clicking twice at the exact centre with no pointer or key stays human", () => {
+  const b = createBehaviour();
+  b.click({ t: 5000, x: 125, y: 110, rect, trusted: true });
+  b.click({ t: 9000, x: 125, y: 110, rect, trusted: true });
+  assert.ok(b.score() + 25 < 70, `score ${b.score() + 25}`);
+  assert.equal(watchWithStatic(25, b), "watching");
 });
 
 test("three identical scroll jumps add 15", () => {
