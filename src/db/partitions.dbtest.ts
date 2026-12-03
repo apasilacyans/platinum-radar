@@ -1,0 +1,54 @@
+// src/db/partitions.dbtest.ts
+import { randomUUID } from "node:crypto";
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import type { Pool } from "pg";
+import type { Db } from "@/db";
+import { agentEvents } from "@/db/events";
+import { monthPartitions } from "@/db/partitions";
+import { sites, teams } from "@/db/schema";
+import { freshTestDb } from "@/test/db";
+
+let db: Db;
+let pool: Pool;
+before(async () => ({ db, pool } = await freshTestDb()));
+after(() => pool.end());
+
+async function seed() {
+  const id = randomUUID().replace(/-/g, "");
+  const [team] = await db.insert(teams).values({ name: "t" }).returning();
+  const [site] = await db
+    .insert(sites)
+    .values({ teamId: team.id, domain: `s${id}.com`, publicKey: `pk_${id}`, secretKeyHash: `h${id}` })
+    .returning();
+  return { team, site };
+}
+
+test("an event lands in this month's partition", async () => {
+  const { team, site } = await seed();
+  const now = new Date();
+  await db.insert(agentEvents).values({
+    teamId: team.id,
+    siteId: site.id,
+    ts: now,
+    source: "worker",
+    visitId: "v1",
+    agent: "GPTBot",
+    category: "training_crawler",
+    verification: "verified",
+    type: "request",
+    path: "/",
+  });
+  const { rows } = await pool.query("SELECT tableoid::regclass::text AS part FROM agent_events WHERE site_id = $1", [site.id]);
+  assert.equal(rows[0].part, monthPartitions(now)[0].name);
+});
+
+test("an unknown category is rejected by the database", async () => {
+  const { team, site } = await seed();
+  await assert.rejects(
+    pool.query(
+      "INSERT INTO agent_events (team_id, site_id, ts, source, visit_id, agent, category, verification, type, path) VALUES ($1, $2, now(), 'worker', 'v', 'x', 'nope', 'verified', 'request', '/')",
+      [team.id, site.id],
+    ),
+  );
+});
