@@ -15,6 +15,10 @@ docker compose up -d
 
 Open `https://<your hostname>`, create the owner account, add a site, and paste the script tag into the site's pages.
 
+Caddy listens on ports 80 and 443 and gets a certificate from Let's Encrypt, which needs both ports reachable from the internet. `HTTP_PORT` and `HTTPS_PORT` in `.env` change the host ports, for example when another proxy on the server forwards to Caddy.
+
+If you put a CDN or load balancer (such as Cloudflare) in front of Caddy, Radar sees the proxy's IP address instead of the visitor's unless Caddy is configured to trust that proxy. That setup is not covered in v1.
+
 Human visitors send nothing. Only visitors that look automated are recorded, and IP addresses from home networks are shortened before they are stored.
 
 ## Develop

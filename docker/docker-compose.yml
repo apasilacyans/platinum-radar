@@ -10,9 +10,9 @@ services:
     image: platinum-radar:local
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://radar:${POSTGRES_PASSWORD}@db:5432/radar
-      APP_URL: ${APP_URL}
-      AUTH_SECRET: ${AUTH_SECRET}
+      DATABASE_URL: postgres://radar:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env}@db:5432/radar
+      APP_URL: ${APP_URL:?set APP_URL in docker/.env}
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET in docker/.env}
       SMTP_URL: ${SMTP_URL:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RETENTION_DAYS: ${RETENTION_DAYS:-90}
@@ -28,12 +28,12 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: radar
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env}
       POSTGRES_DB: radar
     volumes:
       - radar-db:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U radar"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U radar -d radar"]
       interval: 5s
       retries: 10
   caddy:
@@ -42,14 +42,17 @@ services:
     ports:
       - "${HTTP_PORT:-80}:80"
       - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
     environment:
-      RADAR_DOMAIN: ${RADAR_DOMAIN}
+      RADAR_DOMAIN: ${RADAR_DOMAIN:?set RADAR_DOMAIN in docker/.env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
+      - caddy-config:/config
     depends_on:
       - app
 volumes:
   radar-data:
   radar-db:
   caddy-data:
+  caddy-config:

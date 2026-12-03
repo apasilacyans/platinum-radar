@@ -1,20 +1,29 @@
 // src/lib/startup.ts
-import { count } from "drizzle-orm";
 import type { Pool } from "pg";
 import { db, pool, type Db } from "@/db";
 import { runMigrations } from "@/db/migrate";
 import { ensurePartitions } from "@/db/partitions";
 import { agentIpRanges } from "@/db/schema";
 import { refreshIpRanges } from "@/lib/agent-detect/ip-lists";
+import { AGENTS } from "@/lib/agent-detect/registry";
 import { startAsnLoad } from "@/lib/agent-detect/runtime";
 import { env } from "@/lib/env";
+
+type RefreshResult = { updated: string[]; failed: string[] };
 
 export type StartupDeps = {
   database: Db;
   pool: Pool;
   dataDir: string;
   loadAsn: (dataDir: string) => Promise<void>;
-  refreshRanges: (database: Db) => Promise<{ updated: string[]; failed: string[] }>;
+  refreshRanges: (database: Db) => Promise<RefreshResult>;
+  schedule: (fn: () => void, ms: number) => void;
+};
+
+export const IP_RETRY_MS = 60_000;
+
+const runLater = (fn: () => void, ms: number) => {
+  setTimeout(fn, ms).unref();
 };
 
 // Migration or partition failures reject so the server does not start on a broken schema.
@@ -24,13 +33,38 @@ export async function startup(deps: Partial<StartupDeps> = {}): Promise<void> {
   const database = deps.database ?? db();
   const loadAsn = deps.loadAsn ?? startAsnLoad;
   const refreshRanges = deps.refreshRanges ?? ((d: Db) => refreshIpRanges(d));
+  const schedule = deps.schedule ?? runLater;
   await runMigrations(deps.pool ?? pool());
   await ensurePartitions(database, new Date());
   void loadAsn(deps.dataDir ?? env().DATA_DIR).catch((err) => console.error("ASN dataset could not be loaded", err));
-  const [{ n }] = await database.select({ n: count() }).from(agentIpRanges);
-  if (n === 0) {
-    void refreshRanges(database)
-      .then((r) => console.log(`IP ranges loaded for ${r.updated.length} agents; failed: ${r.failed.join(", ") || "none"}`))
-      .catch((err) => console.error("IP range refresh failed", err));
-  }
+
+  const missing = await agentsWithoutRanges(database);
+  if (missing.length === 0) return;
+  console.log(`IP ranges missing for: ${missing.join(", ")}`);
+  const refresh = () => refreshRanges(database);
+  void logged(refresh()).then((ok) => {
+    // One delayed retry covers a vendor list that was briefly unreachable at boot.
+    if (!ok) schedule(() => void logged(refresh()), IP_RETRY_MS);
+  });
+}
+
+// Agents that publish an IP list but have no stored ranges (first boot, or a list that failed before).
+async function agentsWithoutRanges(database: Db): Promise<string[]> {
+  const rows = await database.selectDistinct({ agent: agentIpRanges.agent }).from(agentIpRanges);
+  const present = new Set(rows.map((r) => r.agent));
+  return AGENTS.filter((a) => a.ipListUrls.length > 0 && !present.has(a.name)).map((a) => a.name);
+}
+
+// Resolves true when every list loaded; never rejects.
+function logged(run: Promise<RefreshResult>): Promise<boolean> {
+  return run.then(
+    (r) => {
+      console.log(`IP ranges loaded for ${r.updated.length} agents; failed: ${r.failed.join(", ") || "none"}`);
+      return r.failed.length === 0;
+    },
+    (err) => {
+      console.error("IP range refresh failed", err);
+      return false;
+    },
+  );
 }
