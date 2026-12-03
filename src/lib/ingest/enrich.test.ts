@@ -155,6 +155,28 @@ test("a browser agent on a cloud network keeps its full IP", () => {
   assert.equal(row.agent, "Unknown browser agent");
 });
 
+test("a 50-event batch against a hostile robots.txt with distinct long paths enriches in under 250 ms", () => {
+  const pattern = `/${"a".repeat(250)}*${"a".repeat(250)}b`;
+  const robots = parseRobots(`User-agent: *\n${`Disallow: ${pattern}\n`.repeat(2000)}`);
+  const hostile: EnrichContext = { ...ctx, site: { ...ctx.site, robots } };
+  const hits = Array.from({ length: 50 }, (_, i) => hit("GPTBot/1.2", "20.171.206.5", `/${"a".repeat(2040)}${String(i).padStart(7, "0")}`));
+  const start = performance.now();
+  const rows = enrichServerBatch(server(...hits), hostile);
+  const elapsed = performance.now() - start;
+  assert.equal(rows.length, 50);
+  assert.ok(elapsed < 250, `took ${elapsed.toFixed(1)}ms`);
+});
+
+test("robots is evaluated once per token and path within a batch", () => {
+  let calls = 0;
+  const rules = [{ allow: false, pattern: "/private" }];
+  const counting = [{ agents: ["gptbot"], get rules() { calls++; return rules; } }];
+  const memo: EnrichContext = { ...ctx, site: { ...ctx.site, robots: counting } };
+  const rows = enrichServerBatch(server(...Array.from({ length: 10 }, () => hit("GPTBot/1.2", "20.171.206.5", "/private/x"))), memo);
+  assert.deepEqual(rows.map((r) => r.robotsAllowed), Array(10).fill(false));
+  assert.equal(calls, 1);
+});
+
 test("clampTs replaces timestamps outside one hour back to five minutes ahead", () => {
   assert.equal(clampTs(NOW.getTime() - 30 * 60_000, NOW).getTime(), NOW.getTime() - 30 * 60_000);
   assert.equal(clampTs(NOW.getTime() - 2 * 3_600_000, NOW).getTime(), NOW.getTime());

@@ -1,7 +1,7 @@
 // src/lib/agent-detect/robots.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isAllowed, MAX_RULES, parseRobots } from "./robots";
+import { isAllowed, MAX_GROUP_PATTERN_CHARS, MAX_RULES, parseRobots } from "./robots";
 
 const ROBOTS = "\uFEFF# comment\r\nUser-agent: GPTBot\r\nDisallow: /private\r\n\r\nUSER-AGENT: *\r\nDisallow: /admin\r\nAllow: /admin/public\r\nDisallow: /*.pdf$\r\nSitemap: https://example.com/sitemap.xml\r\n";
 
@@ -61,6 +61,47 @@ test("at most MAX_RULES rules are kept and evaluation stays fast", () => {
   const elapsed = performance.now() - start;
   assert.equal(result, true);
   assert.ok(elapsed < 50, `took ${elapsed.toFixed(1)}ms`);
+});
+
+const HOSTILE_PATTERN = `/${"a".repeat(250)}*${"a".repeat(250)}b`;
+
+test("2000 hostile wildcard rules against a long path stay under 50 ms", () => {
+  const groups = [{ agents: ["*"], rules: Array.from({ length: MAX_RULES }, () => ({ allow: false, pattern: HOSTILE_PATTERN })) }];
+  const path = `/${"a".repeat(2047)}`;
+  isAllowed(groups, "x", path);
+  const start = performance.now();
+  const result = isAllowed(groups, "x", path);
+  const elapsed = performance.now() - start;
+  assert.equal(result, true);
+  assert.ok(elapsed < 50, `took ${elapsed.toFixed(1)}ms`);
+});
+
+test("the same hostile robots.txt parsed and evaluated stays under 50 ms per call", () => {
+  const rules = parseRobots(`User-agent: *\n${`Disallow: ${HOSTILE_PATTERN}\n`.repeat(MAX_RULES)}`);
+  const path = `/${"a".repeat(2047)}`;
+  const start = performance.now();
+  const result = isAllowed(rules, "x", path);
+  const elapsed = performance.now() - start;
+  assert.equal(result, true);
+  assert.ok(elapsed < 50, `took ${elapsed.toFixed(1)}ms`);
+});
+
+test("pattern characters per group are capped at 32 KB", () => {
+  const rules = parseRobots(`User-agent: *\n${`Disallow: ${HOSTILE_PATTERN}\n`.repeat(MAX_RULES)}`);
+  const total = rules[0].rules.reduce((n, r) => n + r.pattern.length, 0);
+  assert.ok(total <= MAX_GROUP_PATTERN_CHARS, `kept ${total} characters`);
+  assert.equal(rules[0].rules.length, Math.floor(MAX_GROUP_PATTERN_CHARS / HOSTILE_PATTERN.length));
+});
+
+test("several wildcards match segments in order", () => {
+  const rules = parseRobots("User-agent: *\nDisallow: /a*b*c\nAllow: /*.html$\n");
+  assert.equal(isAllowed(rules, "x", "/a/x/b/y/c/z"), false);
+  assert.equal(isAllowed(rules, "x", "/a/c/b"), true);
+  assert.equal(isAllowed(rules, "x", "/page.html"), true);
+  assert.equal(isAllowed(rules, "x", "/page.html.bak"), true);
+  const overlap = parseRobots("User-agent: *\nDisallow: /ab*ba$\n");
+  assert.equal(isAllowed(overlap, "x", "/aba"), true, "the last segment must not overlap the prefix");
+  assert.equal(isAllowed(overlap, "x", "/abba"), false);
 });
 
 test("at most 200 groups are kept", () => {

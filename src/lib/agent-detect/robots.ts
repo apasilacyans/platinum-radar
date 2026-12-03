@@ -9,10 +9,12 @@ export const MAX_RULES = 2000;
 const MAX_GROUPS = 200;
 const MAX_PATTERN_LENGTH = 512;
 const MAX_PATH_LENGTH = 2048;
+export const MAX_GROUP_PATTERN_CHARS = 32 * 1024;
 
 export function parseRobots(text: string): RobotsGroup[] {
   const groups: RobotsGroup[] = [];
   let current: RobotsGroup | null = null;
+  let currentChars = 0;
   let lastWasAgent = false;
   let ruleCount = 0;
   for (const rawLine of text.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/)) {
@@ -24,6 +26,7 @@ export function parseRobots(text: string): RobotsGroup[] {
     if (key === "user-agent") {
       if (!lastWasAgent) {
         current = groups.length < MAX_GROUPS ? { agents: [], rules: [] } : null;
+        currentChars = 0;
         if (current) groups.push(current);
       }
       current?.agents.push(value.toLowerCase());
@@ -36,43 +39,36 @@ export function parseRobots(text: string): RobotsGroup[] {
       current &&
       value !== "" &&
       value.length <= MAX_PATTERN_LENGTH &&
-      ruleCount < MAX_RULES
+      ruleCount < MAX_RULES &&
+      currentChars + value.length <= MAX_GROUP_PATTERN_CHARS
     ) {
       current.rules.push({ allow: key === "allow", pattern: value });
       ruleCount++;
+      currentChars += value.length;
     }
   }
   return groups;
 }
 
-// Tenants control both robots.txt and request paths, so matching must stay
-// O(pattern × path): no regex, and backtracking only to the last `*` seen.
+// Tenants control both robots.txt and request paths, so matching must stay roughly linear in
+// the path: no regex and no backtracking. With only `*` wildcards, taking the leftmost match of
+// each segment in turn is exact, because a later start can only leave less room for the rest.
 function matches(pattern: string, path: string): boolean {
   const anchored = pattern.endsWith("$");
   if (anchored && path.length > MAX_PATH_LENGTH) return false;
-  let p = (anchored ? pattern.slice(0, -1) : pattern).replace(/\*+/g, "*");
-  if (!anchored && !p.endsWith("*")) p += "*";
   const s = path.slice(0, MAX_PATH_LENGTH);
-  let i = 0;
-  let j = 0;
-  let star = -1;
-  let mark = 0;
-  while (j < s.length) {
-    if (i < p.length && p[i] === "*") {
-      star = i++;
-      mark = j;
-    } else if (i < p.length && p[i] === s[j]) {
-      i++;
-      j++;
-    } else if (star !== -1) {
-      i = star + 1;
-      j = ++mark;
-    } else {
-      return false;
-    }
+  const segments = (anchored ? pattern.slice(0, -1) : pattern).split("*");
+  const last = segments.length - 1;
+  if (!s.startsWith(segments[0])) return false;
+  if (last === 0) return !anchored || s.length === segments[0].length;
+  let pos = segments[0].length;
+  for (let k = 1; k < last; k++) {
+    const at = s.indexOf(segments[k], pos);
+    if (at === -1) return false;
+    pos = at + segments[k].length;
   }
-  while (i < p.length && p[i] === "*") i++;
-  return i === p.length;
+  const tail = segments[last];
+  return anchored ? s.length - tail.length >= pos && s.endsWith(tail) : s.indexOf(tail, pos) !== -1;
 }
 
 export function isAllowed(groups: RobotsGroup[] | null, token: string, path: string): boolean | null {

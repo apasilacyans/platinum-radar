@@ -79,6 +79,16 @@ function storableHeaders(raw: Record<string, string>): Record<string, string> {
   return headers;
 }
 
+// A batch often repeats one agent on one path; evaluate robots once per (token, path).
+function robotsMemo(robots: RobotsGroup[] | null) {
+  const seen = new Map<string, boolean | null>();
+  return (token: string, path: string): boolean | null => {
+    const key = `${token}\n${path}`;
+    if (!seen.has(key)) seen.set(key, isAllowed(robots, token, path));
+    return seen.get(key)!;
+  };
+}
+
 function storableCf(cf: Record<string, unknown> | null, keepFull: boolean): Record<string, unknown> | null {
   if (!cf || keepFull) return cf;
   return Object.fromEntries(Object.entries(cf).filter(([k]) => !PRECISE_CF_FIELDS.includes(k)));
@@ -94,6 +104,7 @@ export function enrichSnippetBatch(
   const net = networkFields(ip, false, ctx.asn).fields;
   const vid = visitId(ctx.salt, ctx.site.id, ip ?? "", req.userAgent);
   const agent = def?.name ?? batch.agentHint ?? "Unknown browser agent";
+  const robotsAllowed = robotsMemo(ctx.site.robots);
 
   return batch.events.map((e, i) => ({
     teamId: ctx.site.teamId,
@@ -108,7 +119,7 @@ export function enrichSnippetBatch(
     type: e.type,
     path: e.path,
     ...net,
-    robotsAllowed: def ? isAllowed(ctx.site.robots, def.robotsToken, e.path) : null,
+    robotsAllowed: def ? robotsAllowed(def.robotsToken, e.path) : null,
     isLlms: isLlmsPath(e.path, ctx.site.llmsPaths),
     raw: {
       data: e.data,
@@ -120,6 +131,7 @@ export function enrichSnippetBatch(
 }
 
 export function enrichServerBatch(batch: ServerBatch, ctx: EnrichContext): EventRow[] {
+  const robotsAllowed = robotsMemo(ctx.site.robots);
   return batch.hits.map((h) => {
     const ua = Object.entries(h.headers).find(([k]) => k.toLowerCase() === "user-agent")?.[1] ?? "";
     const def = identifyAgent(ua);
@@ -141,7 +153,7 @@ export function enrichServerBatch(batch: ServerBatch, ctx: EnrichContext): Event
       type: "request",
       path: h.path,
       ...net.fields,
-      robotsAllowed: def ? isAllowed(ctx.site.robots, def.robotsToken, h.path) : null,
+      robotsAllowed: def ? robotsAllowed(def.robotsToken, h.path) : null,
       isLlms: isLlmsPath(h.path, ctx.site.llmsPaths),
       raw: {
         method: h.method,
