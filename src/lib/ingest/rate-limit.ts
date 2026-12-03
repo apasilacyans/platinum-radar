@@ -9,16 +9,18 @@ export function createRateLimiter(opts: {
   burst: number;
   maxKeys?: number;
   now?: () => number;
-}): RateLimiter & { size(): number } {
+}): RateLimiter & { available(key: string): boolean; size(): number } {
   const now = opts.now ?? Date.now;
   const maxKeys = opts.maxKeys ?? 100_000;
   const buckets = new Map<string, { tokens: number; at: number }>();
+  const tokens = (key: string, t: number) => {
+    const b = buckets.get(key);
+    return b ? Math.min(opts.burst, b.tokens + ((t - b.at) / 1000) * opts.ratePerSec) : opts.burst;
+  };
   return {
     take(key) {
       const t = now();
-      const b = buckets.get(key) ?? { tokens: opts.burst, at: t };
-      b.tokens = Math.min(opts.burst, b.tokens + ((t - b.at) / 1000) * opts.ratePerSec);
-      b.at = t;
+      const b = { tokens: tokens(key, t), at: t };
       buckets.delete(key);
       buckets.set(key, b);
       if (buckets.size > maxKeys) buckets.delete(buckets.keys().next().value!);
@@ -26,6 +28,8 @@ export function createRateLimiter(opts: {
       b.tokens -= 1;
       return true;
     },
+    // Whether a token is there, without spending it.
+    available: (key) => tokens(key, now()) >= 1,
     size: () => buckets.size,
   };
 }

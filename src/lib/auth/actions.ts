@@ -45,7 +45,10 @@ export async function loginAction(_prev: AuthState, form: FormData): Promise<Aut
   const user = await findUserByEmail(db(), parsed.data.email);
   // Unknown emails still pay for an argon2 verify so response time does not reveal which emails exist.
   const ok = await verifyPassword(user?.passwordHash ?? (await dummyHash()), parsed.data.password);
-  if (!user || !ok) return { error: LOGIN_FAILED };
+  if (!user || !ok) {
+    loginLimiter.failed(parsed.data.email);
+    return { error: LOGIN_FAILED };
+  }
   await startSession(user.id);
   redirect("/sites");
 }
