@@ -1,0 +1,154 @@
+// src/lib/ingest/handler.dbtest.ts
+import { after, before, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import type { Pool } from "pg";
+import type { Db } from "@/db";
+import type { AsnLookup } from "@/lib/agent-detect/asn";
+import { buildRangeIndex } from "@/lib/agent-detect/ranges";
+import { findSiteByPublicKey, findSiteBySecretKey } from "@/lib/sites/repo";
+import { freshTestDb, seedSite } from "@/test/db";
+import { handleCollect, handleCollectOptions, type IngestDeps } from "./handler";
+import { createRateLimiter } from "./rate-limit";
+import { toSiteContext } from "./site-cache";
+
+let db: Db;
+let pool: Pool;
+let site: { id: string; publicKey: string; secretKey: string };
+
+before(async () => {
+  ({ db, pool } = await freshTestDb());
+  const seeded = await seedSite(db, "example.com");
+  site = { id: seeded.site.id, publicKey: seeded.publicKey, secretKey: seeded.secretKey };
+});
+after(() => pool.end());
+beforeEach(() => pool.query("DELETE FROM agent_events; DELETE FROM ai_referrals;"));
+
+const asn: AsnLookup = (ip) => (ip.startsWith("81.") ? { asn: 3320, org: "DTAG Internet service provider operations", country: "DE" } : null);
+
+function deps(overrides: Partial<IngestDeps> = {}): IngestDeps {
+  return {
+    db,
+    config: { threshold: 70, aiReferrals: true },
+    sitesByPublicKey: async (k) => {
+      const r = await findSiteByPublicKey(db, k);
+      return r ? toSiteContext(r) : null;
+    },
+    sitesBySecretKey: async (k) => {
+      const r = await findSiteBySecretKey(db, k);
+      return r ? toSiteContext(r) : null;
+    },
+    ranges: async () => buildRangeIndex([{ agent: "GPTBot", cidr: "20.171.206.0/24" }]),
+    asn: () => asn,
+    salt: async () => "test-salt",
+    limiter: createRateLimiter({ ratePerSec: 100, burst: 100 }),
+    ensurePartitions: async () => {},
+    now: () => new Date(),
+    ...overrides,
+  };
+}
+
+const post = (body: unknown, headers: Record<string, string> = {}) =>
+  new Request("http://radar.test/api/collect", {
+    method: "POST",
+    headers: { "content-type": "text/plain", ...headers },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+
+const snippet = (events = 1, score = 90) => ({
+  kind: "snippet",
+  key: site.publicKey,
+  score,
+  agentHint: "Playwright",
+  fingerprint: { tz: "UTC" },
+  events: Array.from({ length: events }, () => ({ type: "pageview", t: Date.now(), path: "/pricing", data: {} })),
+});
+
+const serverHit = { t: Date.now(), method: "GET", path: "/private/a", ip: "20.171.206.5", headers: { "user-agent": "GPTBot/1.2" }, status: 200, bytes: 10, ttfbMs: 5, cf: null };
+
+const count = async () => (await pool.query("SELECT count(*)::int AS n FROM agent_events")).rows[0].n as number;
+
+test("a server batch with the secret key is stored and verified", async () => {
+  const res = await handleCollect(post({ kind: "server", source: "worker", hits: [serverHit] }, { authorization: `Bearer ${site.secretKey}` }), deps());
+  assert.equal(res.status, 202);
+  const { rows } = await pool.query("SELECT agent, verification, robots_allowed, source FROM agent_events");
+  assert.deepEqual(rows, [{ agent: "GPTBot", verification: "verified", robots_allowed: false, source: "worker" }]);
+});
+
+test("an unknown secret key is 401", async () => {
+  const res = await handleCollect(post({ kind: "server", source: "worker", hits: [serverHit] }, { authorization: "Bearer sk_nope" }), deps());
+  assert.equal(res.status, 401);
+  assert.equal(await count(), 0);
+});
+
+test("an unknown public key is 401", async () => {
+  const res = await handleCollect(post({ ...snippet(), key: "pk_0000000000000000" }, { origin: "https://example.com" }), deps());
+  assert.equal(res.status, 401);
+  assert.equal(await count(), 0);
+});
+
+test("the snippet is accepted from www and gets a CORS header", async () => {
+  const res = await handleCollect(post(snippet(), { origin: "https://www.example.com", "x-forwarded-for": "81.17.42.9, 10.0.0.1", "user-agent": "Mozilla/5.0 HeadlessChrome/131" }), deps());
+  assert.equal(res.status, 202);
+  assert.equal(res.headers.get("access-control-allow-origin"), "https://www.example.com");
+  const { rows } = await pool.query("SELECT category, verification, ip, country FROM agent_events");
+  assert.deepEqual(rows, [{ category: "browser_agent", verification: "likely", ip: "81.17.42.0/24", country: "DE" }]);
+});
+
+test("the snippet is accepted from a subdomain; garbage X-Forwarded-For falls back to X-Real-IP", async () => {
+  const res = await handleCollect(post(snippet(), { origin: "https://blog.example.com", "x-forwarded-for": "unknown", "x-real-ip": "81.17.42.9:443" }), deps());
+  assert.equal(res.status, 202);
+  const { rows } = await pool.query("SELECT ip FROM agent_events");
+  assert.deepEqual(rows, [{ ip: "81.17.42.0/24" }]);
+});
+
+test("the snippet from a lookalike or missing origin is 403", async () => {
+  for (const origin of ["https://evil-example.com", "https://example.com.evil.io", null]) {
+    const res = await handleCollect(post(snippet(), origin ? { origin } : {}), deps());
+    assert.equal(res.status, 403, String(origin));
+    assert.equal(res.headers.get("access-control-allow-origin"), null);
+  }
+  assert.equal(await count(), 0);
+});
+
+test("51 events, invalid JSON, and bodies over 64 KB are 400", async () => {
+  const origin = { origin: "https://example.com" };
+  assert.equal((await handleCollect(post(snippet(51), origin), deps())).status, 400);
+  assert.equal((await handleCollect(post("{nope", origin), deps())).status, 400);
+  const big = snippet(1);
+  (big.events[0] as { data: unknown }).data = { pad: "x".repeat(70_000) };
+  assert.equal((await handleCollect(post(big, origin), deps())).status, 400);
+  assert.equal(await count(), 0);
+});
+
+test("a snippet batch below the threshold is accepted but not stored", async () => {
+  const res = await handleCollect(post(snippet(1, 40), { origin: "https://example.com" }), deps());
+  assert.equal(res.status, 202);
+  assert.equal(await count(), 0);
+});
+
+test("AI referrals are counted, and dropped when the setting is off", async () => {
+  const body = { kind: "ai_referral", key: site.publicKey, source: "chatgpt", path: "/menu?utm_source=chatgpt.com" };
+  const origin = { origin: "https://example.com" };
+  await handleCollect(post(body, origin), deps());
+  await handleCollect(post(body, origin), deps());
+  let { rows } = await pool.query("SELECT source, landing_path, count FROM ai_referrals");
+  assert.deepEqual(rows, [{ source: "chatgpt", landing_path: "/menu", count: 2 }]);
+
+  await pool.query("DELETE FROM ai_referrals");
+  await handleCollect(post(body, origin), deps({ config: { threshold: 70, aiReferrals: false } }));
+  ({ rows } = await pool.query("SELECT * FROM ai_referrals"));
+  assert.equal(rows.length, 0);
+});
+
+test("over the rate limit is 429", async () => {
+  const d = deps({ limiter: createRateLimiter({ ratePerSec: 0.001, burst: 1 }) });
+  const origin = { origin: "https://example.com" };
+  assert.equal((await handleCollect(post(snippet(), origin), d)).status, 202);
+  assert.equal((await handleCollect(post(snippet(), origin), d)).status, 429);
+});
+
+test("OPTIONS echoes the origin", () => {
+  const res = handleCollectOptions(new Request("http://radar.test/api/collect", { method: "OPTIONS", headers: { origin: "https://example.com" } }));
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get("access-control-allow-origin"), "https://example.com");
+});
