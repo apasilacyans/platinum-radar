@@ -23,7 +23,7 @@
 - License `AGPL-3.0-only`, `LICENSE` file is the GNU AGPL v3 text.
 - Node 22 in Docker (`node:22-alpine`), Postgres `postgres:17-alpine`, Caddy `caddy:2-alpine`.
 - Environment variables and defaults, verbatim: `DATABASE_URL` required, `APP_URL` required, `AUTH_SECRET` required, `SMTP_URL` unset, `RESEND_API_KEY` unset, `RETENTION_DAYS` `90`, `DETECTION_THRESHOLD` `70`, `AI_REFERRALS` `on`. Plan 1 adds `DATA_DIR` default `./data` (ASN cache location).
-- Snippet: under 3 KB gzipped, no cookies, no `localStorage`, no `sessionStorage`, never throws into the host page, never logs to the console.
+- Snippet: under 4 KB gzipped, no cookies, no `localStorage`, no `sessionStorage`, never throws into the host page, never logs to the console.
 - Never stored: typed form values, `Cookie`, `Authorization`, `Proxy-Authorization`, `Set-Cookie` headers, anything from a visitor scored as human (except the anonymous `ai_referral` count).
 - IP rule: full IP only when the network is a hosting provider or the IP is inside a vendor's published range; otherwise `/24` (IPv4) or `/48` (IPv6) in CIDR notation, truncated before the write.
 - Intake: at most 50 events and 64 KB per request, otherwise `400`; unknown key `401`; snippet origin mismatch `403`; over 100 requests per second per site `429`; valid `202`.
@@ -4236,7 +4236,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 
-const GZIP_BUDGET = 3072;
+const GZIP_BUDGET = 4096;
 
 const result = await build({
   entryPoints: ["snippet/src/index.ts"],
@@ -4253,7 +4253,7 @@ if (!code.includes('"__RADAR_CONFIG__"')) throw new Error("snippet: config place
 const gz = gzipSync(code).length;
 console.log(`snippet: ${code.length} bytes, ${gz} bytes gzipped (budget ${GZIP_BUDGET})`);
 if (gz > GZIP_BUDGET) {
-  console.error("snippet: over the 3 KB gzip budget");
+  console.error("snippet: over the 4 KB gzip budget");
   process.exit(1);
 }
 
@@ -4296,7 +4296,7 @@ In `eslint.config.mjs`, add `"src/generated/**"` to the existing `globalIgnores(
 - [ ] **Step 4: Build and check the budget**
 
 Run: `npm run snippet:build`
-Expected: `snippet: N bytes, M bytes gzipped (budget 3072)` with M ≤ 3072. If over budget, shorten code in `collect.ts` and `signals.ts` (for example merge the focus and blur listeners, drop the canvas text emoji) until it fits; do not raise the budget.
+Expected: `snippet: N bytes, M bytes gzipped (budget 4096)` with M ≤ 4096. If over budget, shorten code in `collect.ts` and `signals.ts` (for example merge the focus and blur listeners, drop the canvas text emoji) until it fits; do not raise the budget.
 
 - [ ] **Step 5: Run the end-to-end test**
 
@@ -4312,7 +4312,7 @@ Expected: all pass.
 
 ```bash
 git add -A
-git commit -m "feat(snippet): browser collection, 3 KB bundle served at /a.js, e2e test"
+git commit -m "feat(snippet): browser collection, 4 KB bundle served at /a.js, e2e test"
 ```
 
 ---

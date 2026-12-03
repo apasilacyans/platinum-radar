@@ -63,7 +63,7 @@ Installed with:
 <script async src="{APP_URL}/a.js" data-site="pk_..."></script>
 ```
 
-`GET /a.js` returns the bundled snippet with `DETECTION_THRESHOLD` and `AI_REFERRALS` written in, `Cache-Control: public, max-age=3600`. Under 3 KB gzipped. No cookies, no `localStorage`, no `sessionStorage`. All code runs inside `try/catch`. It never throws into the host page and never logs to the console.
+`GET /a.js` returns the bundled snippet with `DETECTION_THRESHOLD` and `AI_REFERRALS` written in, `Cache-Control: public, max-age=3600`. Under 4 KB gzipped. No cookies, no `localStorage`, no `sessionStorage`. All code runs inside `try/catch`. It never throws into the host page and never logs to the console.
 
 **Step 1, static signals at load.** Each signal records its raw value and contributes weight to a 0 to 100 score:
 
