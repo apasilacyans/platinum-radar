@@ -2,7 +2,8 @@
 // Privacy rule: agent events stay in the buffer until the score reaches the
 // threshold. With humanAnalytics on, one anonymous pageview may leave first.
 // A visitor still below the threshold after WATCH_MS is human: the buffer is
-// dropped, a leave is sent if a pageview was, and at most one ai_referral.
+// dropped and at most one ai_referral is sent. A human leave is sent from end()
+// (pagehide); an agent leave goes out as soon as the threshold is crossed.
 import type { AiSource, Config, RadarEvent } from "./types";
 
 export const WATCH_MS = 20_000;
@@ -69,7 +70,6 @@ export function createSession(o: SessionOptions): Session {
     if (state !== "watching") return;
     state = "human";
     buffer = [];
-    sendLeave("human");
     if (o.config.aiReferrals && o.aiSource && !referralSent) {
       referralSent = true;
       o.send(JSON.stringify({ kind: "ai_referral", key: o.key, source: o.aiSource, path: o.landingPath }));
@@ -120,6 +120,7 @@ export function createSession(o: SessionOptions): Session {
     flush,
     end() {
       if (state === "watching") becomeHuman();
+      if (state === "human") sendLeave("human");
       else flush();
     },
     state: () => state,

@@ -50,7 +50,15 @@ function Stat({
   );
 }
 
-function List({ title, rows, empty }: { title: string; rows: { label: string; pageviews: number }[]; empty: string | null }) {
+function List({
+  title,
+  rows,
+  empty,
+}: {
+  title: string;
+  rows: { label: string; detail?: string; pageviews: number }[];
+  empty: string | null;
+}) {
   return (
     <div>
       <h3 className="mb-2 text-sm font-medium">{title}</h3>
@@ -60,7 +68,10 @@ function List({ title, rows, empty }: { title: string; rows: { label: string; pa
         <ul className="text-sm">
           {rows.map((r) => (
             <li key={r.label} className="flex justify-between gap-4">
-              <span className="truncate">{r.label}</span>
+              <span className="min-w-0">
+                <span className="block truncate">{r.label}</span>
+                {r.detail ? <span className="block truncate text-xs text-slate-500">{r.detail}</span> : null}
+              </span>
               <span>{r.pageviews}</span>
             </li>
           ))}
@@ -74,9 +85,12 @@ export function PeoplePanel({ panel }: { panel: HumanPanel }) {
   const { summary: s, previous: p } = panel;
   const empty = s.pageviews === 0 && panel.seen ? "No people in this range." : null;
   const devices = panel.devices.map((d) => ({
-    label: `${d.device} · ${d.browser} · ${d.os}`,
+    label: d.device,
+    detail: `${d.browser} · ${d.os}`,
     pageviews: d.pageviews,
   }));
+  // Bar widths are relative to the busiest day; the counts beside each bar carry the exact numbers.
+  const maxDay = Math.max(1, ...panel.days.flatMap((d) => [d.humans, d.agents]));
 
   return (
     <section className="space-y-6 rounded-xl bg-white p-6 shadow">
@@ -112,25 +126,32 @@ export function PeoplePanel({ panel }: { panel: HumanPanel }) {
       </div>
 
       <div>
-        <h3 className="mb-2 text-sm font-medium">By day (UTC)</h3>
-        <table className="w-full text-left text-sm">
-          <thead className="text-slate-500">
-            <tr>
-              <th className="py-2">Day</th>
-              <th>People</th>
-              <th>Agents</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y">
-            {panel.days.map((d) => (
-              <tr key={d.day}>
-                <td className="py-2">{d.day}</td>
-                <td>{d.humans}</td>
-                <td>{d.agents}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <h3 className="mb-2 text-sm font-medium">Page views by day (UTC)</h3>
+        <div className="mb-2 flex gap-4 text-xs text-slate-500">
+          <span className="flex items-center gap-1">
+            <span className="inline-block h-2 w-2 rounded-sm bg-slate-700" /> People
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="inline-block h-2 w-2 rounded-sm bg-slate-300" /> Agents
+          </span>
+        </div>
+        <ul className="space-y-2 text-sm">
+          {panel.days.map((d) => (
+            <li key={d.day} className="grid grid-cols-[5.5rem_1fr] items-center gap-3">
+              <span className="text-slate-500">{d.day}</span>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <div className="h-2 rounded-sm bg-slate-700" style={{ width: `${(d.humans / maxDay) * 70}%` }} />
+                  <span>{d.humans} people</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="h-2 rounded-sm bg-slate-300" style={{ width: `${(d.agents / maxDay) * 70}%` }} />
+                  <span className="text-slate-600">{d.agents} agents</span>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
       </div>
 
       <div className="grid gap-6 md:grid-cols-2">
