@@ -4,6 +4,9 @@
 export type RobotsRule = { allow: boolean; pattern: string };
 export type RobotsGroup = { agents: string[]; rules: RobotsRule[] };
 
+const MAX_PATTERN_LENGTH = 512;
+const MAX_PATH_LENGTH = 2048;
+
 export function parseRobots(text: string): RobotsGroup[] {
   const groups: RobotsGroup[] = [];
   let current: RobotsGroup | null = null;
@@ -24,20 +27,40 @@ export function parseRobots(text: string): RobotsGroup[] {
       continue;
     }
     lastWasAgent = false;
-    if ((key === "allow" || key === "disallow") && current && value !== "") {
+    if ((key === "allow" || key === "disallow") && current && value !== "" && value.length <= MAX_PATTERN_LENGTH) {
       current.rules.push({ allow: key === "allow", pattern: value });
     }
   }
   return groups;
 }
 
-const escapeRe = (s: string) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
-
+// Tenants control both robots.txt and request paths, so matching must stay
+// O(pattern × path): no regex, and backtracking only to the last `*` seen.
 function matches(pattern: string, path: string): boolean {
   const anchored = pattern.endsWith("$");
-  const body = anchored ? pattern.slice(0, -1) : pattern;
-  const re = new RegExp(`^${body.split("*").map(escapeRe).join(".*")}${anchored ? "$" : ""}`);
-  return re.test(path);
+  let p = (anchored ? pattern.slice(0, -1) : pattern).replace(/\*+/g, "*");
+  if (!anchored && !p.endsWith("*")) p += "*";
+  const s = path.slice(0, MAX_PATH_LENGTH);
+  let i = 0;
+  let j = 0;
+  let star = -1;
+  let mark = 0;
+  while (j < s.length) {
+    if (i < p.length && p[i] === "*") {
+      star = i++;
+      mark = j;
+    } else if (i < p.length && p[i] === s[j]) {
+      i++;
+      j++;
+    } else if (star !== -1) {
+      i = star + 1;
+      j = ++mark;
+    } else {
+      return false;
+    }
+  }
+  while (i < p.length && p[i] === "*") i++;
+  return i === p.length;
 }
 
 export function isAllowed(groups: RobotsGroup[] | null, token: string, path: string): boolean | null {

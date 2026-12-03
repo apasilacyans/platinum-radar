@@ -26,6 +26,33 @@ test("wildcards and $ anchors", () => {
   assert.equal(isAllowed(rules, "ClaudeBot", "/files/menu.pdf?x=1"), true);
 });
 
+test("a mid-pattern wildcard matches as a prefix without $", () => {
+  const rules = parseRobots("User-agent: *\nDisallow: /a*b\n");
+  assert.equal(isAllowed(rules, "x", "/axxb/zz"), false);
+  assert.equal(isAllowed(rules, "x", "/axx"), true);
+});
+
+test("a $ that is not last is a literal", () => {
+  const rules = parseRobots("User-agent: *\nDisallow: /a$b\n");
+  assert.equal(isAllowed(rules, "x", "/a$b/c"), false);
+  assert.equal(isAllowed(rules, "x", "/a"), true);
+});
+
+test("a hostile wildcard pattern is evaluated in linear time", () => {
+  const rules = parseRobots(`User-agent: *\nDisallow: /${"*a".repeat(20)}*b\n`);
+  const path = `/${"a".repeat(1999)}`;
+  const start = performance.now();
+  const result = isAllowed(rules, "x", path);
+  const elapsed = performance.now() - start;
+  assert.equal(result, true);
+  assert.ok(elapsed < 50, `took ${elapsed.toFixed(1)}ms`);
+});
+
+test("rules longer than 512 characters are dropped", () => {
+  const rules = parseRobots(`User-agent: *\nDisallow: /${"a".repeat(512)}\n`);
+  assert.deepEqual(rules[0].rules, []);
+});
+
 test("token matching ignores case; empty Disallow allows everything", () => {
   const rules = parseRobots("User-agent: gptbot\nDisallow:\n");
   assert.equal(isAllowed(rules, "GPTBot", "/anything"), true);
