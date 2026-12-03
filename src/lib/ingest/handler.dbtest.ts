@@ -3,6 +3,7 @@ import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import type { Pool } from "pg";
 import type { Db } from "@/db";
+import { monthPartitions } from "@/db/partitions";
 import type { AsnLookup } from "@/lib/agent-detect/asn";
 import { buildRangeIndex } from "@/lib/agent-detect/ranges";
 import { findSiteByPublicKey, findSiteBySecretKey } from "@/lib/sites/repo";
@@ -325,4 +326,28 @@ test("an unknown leave is 202 and writes nothing", async () => {
   assert.equal(res.status, 202);
   const n = await pool.query("SELECT count(*)::int AS n FROM human_pageviews");
   assert.equal(n.rows[0].n, 0);
+});
+
+test("a site with human analytics off accepts the beacon and writes nothing", async () => {
+  await pool.query("UPDATE sites SET human_analytics = false WHERE id = $1", [site.id]);
+  try {
+    const res = await handleCollect(post(human, { origin: "https://example.com" }), deps());
+    assert.equal(res.status, 202);
+    const n = await pool.query("SELECT count(*)::int AS n FROM human_pageviews");
+    assert.equal(n.rows[0].n, 0);
+  } finally {
+    await pool.query("UPDATE sites SET human_analytics = true WHERE id = $1", [site.id]);
+  }
+});
+
+test("a human page view lands in the month partition, not the default", async () => {
+  const now = new Date(Date.UTC(2031, 5, 15));
+  for (const p of monthPartitions(now, 2, "human_pageviews")) await pool.query(`DROP TABLE IF EXISTS ${p.name}`);
+  const origin = { origin: "https://example.com", "x-forwarded-for": "81.17.42.9", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0" };
+  const res = await handleCollect(post({ ...human, viewId: "d".repeat(32) }, origin), deps({ now: () => now }));
+  assert.equal(res.status, 202);
+  const { rows } = await pool.query("SELECT tableoid::regclass::text AS part FROM human_pageviews");
+  const month = monthPartitions(now, 0, "human_pageviews")[0].name;
+  assert.equal(rows[0].part, month);
+  assert.notEqual(rows[0].part, "human_pageviews_default");
 });
