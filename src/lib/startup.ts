@@ -2,7 +2,7 @@
 import type { Pool } from "pg";
 import { db, pool, type Db } from "@/db";
 import { runMigrations } from "@/db/migrate";
-import { ensurePartitions } from "@/db/partitions";
+import { ensureHumanPartitions, ensurePartitions } from "@/db/partitions";
 import { agentIpRanges } from "@/db/schema";
 import { refreshIpRanges } from "@/lib/agent-detect/ip-lists";
 import { AGENTS } from "@/lib/agent-detect/registry";
@@ -36,6 +36,7 @@ export async function startup(deps: Partial<StartupDeps> = {}): Promise<void> {
   const schedule = deps.schedule ?? runLater;
   await runMigrations(deps.pool ?? pool());
   await ensurePartitions(database, new Date());
+  await ensureHumanPartitions(database, new Date());
   void loadAsn(deps.dataDir ?? env().DATA_DIR).catch((err) => console.error("ASN dataset could not be loaded", err));
 
   const missing = await agentsWithoutRanges(database);

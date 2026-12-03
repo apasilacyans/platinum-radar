@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import type { Pool } from "pg";
 import type { Db } from "@/db";
 import { agentEvents } from "@/db/events";
-import { ensurePartitions, monthPartitions } from "@/db/partitions";
+import { ensureHumanPartitions, ensurePartitions, monthPartitions } from "@/db/partitions";
 import { sites, teams } from "@/db/schema";
 import { freshTestDb } from "@/test/db";
 
@@ -63,4 +63,12 @@ test("an unknown category is rejected by the database", async () => {
       [team.id, site.id],
     ),
   );
+});
+
+test("ensureHumanPartitions creates this month's human_pageviews partition", async () => {
+  const now = new Date();
+  await ensureHumanPartitions(db, now);
+  const name = monthPartitions(now, 0, "human_pageviews")[0].name;
+  const { rows } = await pool.query("SELECT to_regclass($1) AS reg", [`public.${name}`]);
+  assert.notEqual(rows[0].reg, null);
 });
