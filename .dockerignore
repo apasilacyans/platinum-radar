@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.env*
+data
+data-e2e
+e2e/.state.json
+test-results
+playwright-report
+src/generated
+tsconfig.tsbuildinfo
+docker/.env

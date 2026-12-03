@@ -39,3 +39,13 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+!.env.example
+!.env.test
+!docker/.env.example
+/data
+/data-e2e
+/src/generated
+/e2e/.state.json
+/test-results
+/playwright-report

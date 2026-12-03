@@ -6,21 +6,43 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test \"src/**/*.test.ts\" \"snippet/**/*.test.ts\"",
+    "test:db": "tsx --env-file=.env.test --test --test-concurrency=1 \"src/**/*.dbtest.ts\"",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx --env-file=.env.local scripts/migrate.ts",
+    "snippet:build": "node scripts/build-snippet.mjs",
+    "predev": "npm run snippet:build",
+    "prebuild": "npm run snippet:build",
+    "pretypecheck": "npm run snippet:build",
+    "postinstall": "node scripts/build-snippet.mjs",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@node-rs/argon2": "^2.2.2",
+    "drizzle-orm": "^0.45.4",
+    "ipaddr.js": "^2.5.0",
     "next": "16.5.0",
+    "pg": "^8.23.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "drizzle-kit": "^0.31.11",
+    "esbuild": "^0.28.2",
     "eslint": "^10",
     "eslint-config-next": "16.5.0",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.23.15",
     "typescript": "^5"
-  }
+  },
+  "license": "AGPL-3.0-only"
 }
