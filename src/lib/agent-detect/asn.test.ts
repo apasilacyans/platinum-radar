@@ -1,7 +1,7 @@
 // src/lib/agent-detect/asn.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -48,8 +48,62 @@ test("loads a fresh cached file without downloading", async () => {
   assert.equal(lookup("20.1.1.1")?.asn, 8075);
 });
 
-test("returns NO_ASN when there is no file and the download fails", async () => {
+test("returns NO_ASN when there is no file and the download fails", async (t) => {
+  t.mock.method(console, "warn", () => {});
   const dir = await mkdtemp(path.join(tmpdir(), "radar-asn-"));
   const lookup = await loadAsnLookup(dir, { fetchImpl: async () => new Response("", { status: 503 }) });
   assert.equal(lookup, NO_ASN);
+});
+
+test("an IP below the first range returns null", () => {
+  assert.equal(parseAsnTsv(TSV)("0.0.0.1"), null);
+});
+
+const NEW_TSV = "20.0.0.0\t20.255.255.255\t64501\tUS\tNEW-OWNER\n";
+const STALE_NOW = new Date(Date.now() + 9 * 24 * 60 * 60 * 1000);
+
+async function cacheDir(contents: Buffer) {
+  const dir = await mkdtemp(path.join(tmpdir(), "radar-asn-"));
+  const file = path.join(dir, "ip2asn-combined.tsv.gz");
+  await writeFile(file, contents);
+  return { dir, file };
+}
+
+test("a cache file older than 8 days is replaced by a fresh download", async () => {
+  const { dir, file } = await cacheDir(gzipSync(TSV));
+  const lookup = await loadAsnLookup(dir, {
+    now: STALE_NOW,
+    fetchImpl: async () => new Response(gzipSync(NEW_TSV)),
+  });
+  assert.equal(lookup("20.1.1.1")?.asn, 64501);
+  assert.deepEqual(await readFile(file), gzipSync(NEW_TSV));
+});
+
+test("a stale cache is used when the download throws", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { dir } = await cacheDir(gzipSync(TSV));
+  const lookup = await loadAsnLookup(dir, {
+    now: STALE_NOW,
+    fetchImpl: async () => {
+      throw new Error("network down");
+    },
+  });
+  assert.equal(lookup("20.1.1.1")?.asn, 8075);
+});
+
+test("a 200 response with a garbage body keeps the stale cache", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const original = gzipSync(TSV);
+  for (const body of ["<html>oops</html>", gzipSync(""), gzipSync("not\ta\tdataset")]) {
+    const { dir, file } = await cacheDir(original);
+    const lookup = await loadAsnLookup(dir, { now: STALE_NOW, fetchImpl: async () => new Response(body) });
+    assert.equal(lookup("20.1.1.1")?.asn, 8075);
+    assert.deepEqual(await readFile(file), original);
+  }
+});
+
+test("a corrupt fresh cache triggers a download", async () => {
+  const { dir } = await cacheDir(Buffer.from("not gzip"));
+  const lookup = await loadAsnLookup(dir, { fetchImpl: async () => new Response(gzipSync(NEW_TSV)) });
+  assert.equal(lookup("20.1.1.1")?.asn, 64501);
 });

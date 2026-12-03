@@ -41,6 +41,10 @@ function lastAtOrBelow<T extends number | bigint>(starts: T[], x: T): number {
 }
 
 export function parseAsnTsv(text: string): AsnLookup {
+  return buildAsnIndex(text).lookup;
+}
+
+function buildAsnIndex(text: string): { lookup: AsnLookup; rows: number } {
   const infos: AsnInfo[] = [];
   const infoIndex = new Map<string, number>();
   const v4: [number, number, number][] = [];
@@ -69,7 +73,7 @@ export function parseAsnTsv(text: string): AsnLookup {
   const v4Starts = v4.map((r) => r[0]);
   const v6Starts = v6.map((r) => r[0]);
 
-  return (ip) => {
+  const lookup: AsnLookup = (ip) => {
     const p = parseIp(ip);
     if (!p) return null;
     if (p.kind() === "ipv4") {
@@ -81,6 +85,23 @@ export function parseAsnTsv(text: string): AsnLookup {
     const i = lastAtOrBelow(v6Starts, x);
     return i >= 0 && x <= v6[i][1] ? infos[v6[i][2]] : null;
   };
+  return { lookup, rows: v4.length + v6.length };
+}
+
+// Throws on anything that is not a gzip of at least one routed row, so a bad
+// download or a corrupt cache file is never mistaken for real data.
+function parseAsnGzip(buf: Buffer): AsnLookup {
+  const { lookup, rows } = buildAsnIndex(gunzipSync(buf).toString("utf8"));
+  if (rows === 0) throw new Error("ASN dataset has no usable rows");
+  return lookup;
+}
+
+async function readCachedLookup(file: string): Promise<AsnLookup | null> {
+  try {
+    return parseAsnGzip(await readFile(file));
+  } catch {
+    return null;
+  }
 }
 
 export async function loadAsnLookup(
@@ -92,24 +113,27 @@ export async function loadAsnLookup(
   const file = path.join(dataDir, ASN_FILE);
   const info = await stat(file).catch(() => null);
 
-  if (!info || now - info.mtimeMs > MAX_AGE_MS) {
-    try {
-      const res = await fetchImpl(ASN_URL, {
-        signal: AbortSignal.timeout(120_000),
-        headers: { "user-agent": RADAR_USER_AGENT },
-      });
-      if (!res.ok) throw new Error(`ASN download returned ${res.status}`);
-      await mkdir(dataDir, { recursive: true });
-      await writeFile(`${file}.tmp`, Buffer.from(await res.arrayBuffer()));
-      await rename(`${file}.tmp`, file);
-    } catch (err) {
-      console.warn("ASN dataset download failed; using the cached copy if there is one", err);
-    }
+  // A fresh cache that fails to read or parse counts as absent, so we download.
+  if (info && now - info.mtimeMs <= MAX_AGE_MS) {
+    const cached = await readCachedLookup(file);
+    if (cached) return cached;
   }
 
   try {
-    return parseAsnTsv(gunzipSync(await readFile(file)).toString("utf8"));
-  } catch {
-    return NO_ASN;
+    const res = await fetchImpl(ASN_URL, {
+      signal: AbortSignal.timeout(120_000),
+      headers: { "user-agent": RADAR_USER_AGENT },
+    });
+    if (!res.ok) throw new Error(`ASN download returned ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    const lookup = parseAsnGzip(buf);
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(`${file}.tmp`, buf);
+    await rename(`${file}.tmp`, file);
+    return lookup;
+  } catch (err) {
+    console.warn("ASN dataset download failed; using the cached copy if there is one", err);
   }
+
+  return (await readCachedLookup(file)) ?? NO_ASN;
 }
