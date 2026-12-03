@@ -2,7 +2,12 @@
 // Form fields: only name or id is read, never the value.
 import type { Behaviour } from "./behaviour";
 import type { Session } from "./session";
+import { safe } from "./safe";
 import type { EventType } from "./types";
+
+// Inputs and contenteditable regions hold what the visitor typed.
+const editable = (el: Element | null | undefined): boolean =>
+  !!el && (!!el.closest("input,textarea,select") || (el as HTMLElement).isContentEditable);
 
 function selector(el: Element): string {
   const parts: string[] = [];
@@ -26,9 +31,13 @@ export function startCollecting(w: Window, session: Session, behaviour: Behaviou
   const now = Date.now;
   const start = now();
   const on = <E extends Event>(target: EventTarget, type: string, fn: (e: E) => void, opt: boolean | AddEventListenerOptions = true) =>
-    target.addEventListener(type, fn as EventListener, opt);
+    target.addEventListener(type, safe(fn) as EventListener, opt);
   const passive = { passive: true };
-  const selection = () => String(w.getSelection() ?? "");
+  // null when the selection may hold typed text (inputs report their value here).
+  const selection = (): string | null => {
+    const s = w.getSelection();
+    return editable(d.activeElement) || editable(s?.anchorNode?.parentElement) ? null : String(s ?? "");
+  };
   const push = (type: EventType, data: Record<string, unknown> = {}) =>
     session.push({ type, t: now(), path: w.location.pathname + w.location.search, data });
   const update = () => session.updateBehaviour(behaviour.score(), { ...behaviour.signals() });
@@ -95,7 +104,7 @@ export function startCollecting(w: Window, session: Session, behaviour: Behaviou
     behaviour.click({ t: now(), x, y, rect: el.getBoundingClientRect(), trusted: e.isTrusted });
     push("click", {
       tag: el.tagName.toLowerCase(),
-      text: (el.textContent ?? "").trim().slice(0, 40),
+      text: editable(el) ? null : (el.textContent ?? "").trim().slice(0, 40),
       href: el.closest("a")?.href ?? null,
       selector: selector(el),
       x: Math.round(x),
@@ -115,22 +124,31 @@ export function startCollecting(w: Window, session: Session, behaviour: Behaviou
   });
 
   on(d, "focusin", (e) => {
-    const el = e.target as HTMLInputElement;
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) push("form", { action: "focus", field: el.name || el.id || el.type });
+    const el = e.target;
+    if (el instanceof Element && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) {
+      const f = el as HTMLInputElement;
+      push("form", { action: "focus", field: f.name || f.id || f.type });
+    }
   });
   on(d, "submit", (e) => {
     const f = e.target as HTMLFormElement;
     push("form", { action: "submit", form: f.id || f.getAttribute("action") || null });
   });
 
-  on(d, "copy", () => push("copy", { text: selection().slice(0, 500) }));
+  on(d, "copy", () => {
+    const text = selection();
+    if (text !== null) push("copy", { text: text.slice(0, 500) });
+  });
   let selectTimer: number | undefined;
   on(d, "selectionchange", () => {
     w.clearTimeout(selectTimer);
-    selectTimer = w.setTimeout(() => {
-      const text = selection().trim();
-      if (text.length >= 3) push("select", { text: text.slice(0, 500) });
-    }, 500);
+    selectTimer = w.setTimeout(
+      safe(() => {
+        const text = selection()?.trim();
+        if (text && text.length >= 3) push("select", { text: text.slice(0, 500) });
+      }),
+      500,
+    );
   });
 
   let visibleMs = 0;
@@ -164,5 +182,5 @@ export function startCollecting(w: Window, session: Session, behaviour: Behaviou
     false,
   );
 
-  w.setInterval(() => session.flush(), 5000);
+  w.setInterval(safe(session.flush), 5000);
 }

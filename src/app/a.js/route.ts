@@ -12,7 +12,7 @@ export async function GET() {
     threshold: e.DETECTION_THRESHOLD,
     aiReferrals: e.AI_REFERRALS === "on",
   };
-  const body = SNIPPET_JS.replace('"__RADAR_CONFIG__"', JSON.stringify(JSON.stringify(config)));
+  const body = SNIPPET_JS.replace('"__RADAR_CONFIG__"', () => JSON.stringify(JSON.stringify(config)));
   return new Response(body, {
     headers: {
       "content-type": "application/javascript; charset=utf-8",

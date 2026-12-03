@@ -4,6 +4,7 @@ import { detectAiSource } from "./ai-source";
 import { createBehaviour } from "./behaviour";
 import { startCollecting } from "./collect";
 import { agentHint, scoreStatic } from "./score";
+import { safe } from "./safe";
 import { createSession } from "./session";
 import { collectFingerprint, collectStaticSignals } from "./signals";
 import { createSender } from "./transport";
@@ -33,7 +34,7 @@ import type { Config } from "./types";
             landingPath: location.pathname,
             send: createSender(config.endpoint),
             setTimer: (fn, ms) => {
-              setTimeout(fn, ms);
+              setTimeout(safe(fn), ms);
             },
           });
           startCollecting(w, session, behaviour);

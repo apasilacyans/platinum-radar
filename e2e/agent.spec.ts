@@ -21,6 +21,18 @@ test("a headless browser is stored as one likely browser agent session", async (
   await page.mouse.wheel(0, 1500);
   await page.waitForTimeout(400);
   await page.click("#pricing");
+
+  await page.fill("#email", "secret@mail.com");
+  await page.focus("#email");
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+C");
+  await page.waitForTimeout(700);
+  await page.click("#note");
+  await page.keyboard.type("typed-private-note");
+  await page.click("#note");
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+C");
+  await page.waitForTimeout(700);
   await page.goto("about:blank");
 
   await expect
@@ -35,4 +47,12 @@ test("a headless browser is stored as one likely browser agent session", async (
 
   const first = await pool.query("SELECT raw FROM agent_events WHERE site_id = $1 AND raw ? 'fingerprint'", [siteId]);
   expect(first.rows.length).toBe(1);
+
+  const noteClicks = await pool.query("SELECT raw FROM agent_events WHERE site_id = $1 AND type = 'click' AND raw->'data'->>'selector' = 'div#note'", [siteId]);
+  expect(noteClicks.rows.length).toBeGreaterThan(0);
+  const leaks = await pool.query(
+    "SELECT type, raw FROM agent_events WHERE site_id = $1 AND (raw::text LIKE '%secret@mail.com%' OR raw::text LIKE '%typed-private-note%')",
+    [siteId],
+  );
+  expect(leaks.rows).toEqual([]);
 });

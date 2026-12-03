@@ -7,7 +7,9 @@ import { teams } from "../src/db/schema";
 import { createSite } from "../src/lib/sites/repo";
 
 export default async function globalSetup() {
-  const { db, pool } = createDb(process.env.E2E_DATABASE_URL!);
+  const url = process.env.E2E_DATABASE_URL;
+  if (!url) throw new Error("E2E_DATABASE_URL is not set; refusing to touch a database");
+  const { db, pool } = createDb(url);
   await runMigrations(pool);
   await ensurePartitions(db, new Date());
   await pool.query("TRUNCATE teams, salts CASCADE");

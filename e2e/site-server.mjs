@@ -14,6 +14,7 @@ createServer((_req, res) => {
   res.end(
     `<!doctype html><html><head><title>Radar test shop</title></head><body style="height:4000px">` +
       `<h1>Test shop</h1><a id="pricing" href="#pricing-section">Pricing</a><p>Opening hours are 9 to 5.</p>` +
+      `<input id="email" name="email"><div id="note" contenteditable="true" style="min-height:20px"></div>` +
       `${tag}${tag}</body></html>`,
   );
 }).listen(4100);
