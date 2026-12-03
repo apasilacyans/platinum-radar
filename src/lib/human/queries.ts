@@ -207,7 +207,7 @@ export async function humanPanel(db: Db, siteId: string, range: { from: string; 
   }
 
   const countries = countryRows
-    .map((row) => ({ label: row.country ?? "", pageviews: row.pageviews }))
+    .map((row) => ({ label: row.country ?? "Unknown", pageviews: row.pageviews }))
     .sort((a, b) => b.pageviews - a.pageviews || a.label.localeCompare(b.label))
     .slice(0, LIST_LIMIT);
   const devices = [...deviceRows]
