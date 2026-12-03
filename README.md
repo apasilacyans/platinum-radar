@@ -19,7 +19,7 @@ Caddy listens on ports 80 and 443 and gets a certificate from Let's Encrypt, whi
 
 If you put a CDN or load balancer (such as Cloudflare) in front of Caddy, Radar sees the proxy's IP address instead of the visitor's unless Caddy is configured to trust that proxy. That setup is not covered in v1.
 
-Human visitors send nothing. Only visitors that look automated are recorded, and IP addresses from home networks are shortened before they are stored.
+Every visitor's browser loads the tracking script (`/a.js`) from Radar. After that, human visitors send nothing, with one exception: a human who arrives from an AI answer (for example a ChatGPT link) sends one anonymous count, with no IP address, visit ID or fingerprint. Only visitors that look automated are recorded, and IP addresses from home networks are shortened before they are stored.
 
 ## Develop
 

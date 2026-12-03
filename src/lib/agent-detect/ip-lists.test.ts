@@ -13,6 +13,11 @@ test("parses IPv4 and IPv6 prefixes and drops junk", () => {
   assert.deepEqual(parsePrefixList(json), ["20.171.206.0/24", "2001:db8::/32"]);
 });
 
+test("drops prefixes wider than IPv4 /8 or IPv6 /16", () => {
+  const json = list("0.0.0.0/0", "20.0.0.0/7", "20.0.0.0/8", "::/0", "2001::/15", "2001::/16");
+  assert.deepEqual(parsePrefixList(json), ["20.0.0.0/8", "2001::/16"]);
+});
+
 test("rejects something that is not a prefix list", () => {
   assert.throws(() => parsePrefixList({ hello: 1 }));
   assert.throws(() => parsePrefixList(null));

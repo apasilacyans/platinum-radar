@@ -6,6 +6,8 @@ import type { NextConfig } from "next";
 // requires cacheComponents, so it is off too.
 const nextConfig: NextConfig = {
   output: "standalone",
+  // nft traces the DATA_DIR default and would copy the local ASN caches into the standalone build.
+  outputFileTracingExcludes: { "*": ["data/**", "data-e2e/**"] },
   turbopack: {
     rules: {
       "*.css": {

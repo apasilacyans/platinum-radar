@@ -7,6 +7,15 @@ import { RADAR_USER_AGENT, type FetchLike } from "@/lib/http";
 import { buildRangeIndex, type RangeIndex } from "./ranges";
 import { AGENTS } from "./registry";
 
+// A vendor range also decides whether the full IP is kept, so one bad list with a /0 would
+// keep every visitor's full IP. No crawler fleet needs wider than these.
+const MIN_PREFIX = { ipv4: 8, ipv6: 16 };
+
+const narrowEnough = (cidr: string): boolean => {
+  const [addr, bits] = ipaddr.parseCIDR(cidr);
+  return bits >= MIN_PREFIX[addr.kind()];
+};
+
 export function parsePrefixList(json: unknown): string[] {
   const prefixes = (json as { prefixes?: unknown } | null)?.prefixes;
   if (!Array.isArray(prefixes)) throw new Error("not a prefix list");
@@ -14,7 +23,7 @@ export function parsePrefixList(json: unknown): string[] {
   for (const p of prefixes) {
     if (!p || typeof p !== "object") continue;
     const v = (p as Record<string, unknown>).ipv4Prefix ?? (p as Record<string, unknown>).ipv6Prefix;
-    if (typeof v === "string" && ipaddr.isValidCIDR(v)) out.push(v);
+    if (typeof v === "string" && ipaddr.isValidCIDR(v) && narrowEnough(v)) out.push(v);
   }
   return out;
 }

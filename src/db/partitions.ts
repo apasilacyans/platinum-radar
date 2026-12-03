@@ -21,14 +21,24 @@ export function monthPartitions(now: Date, ahead = 2): MonthPartition[] {
   return out;
 }
 
+// IF NOT EXISTS is not atomic: two connections can both pass the check, and the loser fails
+// with duplicate_table (42P07) or a unique violation on pg_type (23505). Either means it exists.
+const ALREADY_EXISTS = new Set(["42P07", "23505"]);
+const pgCode = (err: unknown): unknown =>
+  (err as { code?: unknown })?.code ?? (err as { cause?: { code?: unknown } })?.cause?.code;
+
 export async function ensurePartitions(db: Db, now: Date): Promise<void> {
   for (const p of monthPartitions(now)) {
-    // Names and bounds are built from Date values above, never from input.
-    await db.execute(
-      sql.raw(
-        `CREATE TABLE IF NOT EXISTS ${p.name} PARTITION OF agent_events FOR VALUES FROM ('${p.from}') TO ('${p.to}')`,
-      ),
-    );
+    try {
+      // Names and bounds are built from Date values above, never from input.
+      await db.execute(
+        sql.raw(
+          `CREATE TABLE IF NOT EXISTS ${p.name} PARTITION OF agent_events FOR VALUES FROM ('${p.from}') TO ('${p.to}')`,
+        ),
+      );
+    } catch (err) {
+      if (!ALREADY_EXISTS.has(pgCode(err) as string)) throw err;
+    }
   }
 }
 

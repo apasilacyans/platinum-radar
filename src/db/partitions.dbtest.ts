@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import type { Pool } from "pg";
 import type { Db } from "@/db";
 import { agentEvents } from "@/db/events";
-import { monthPartitions } from "@/db/partitions";
+import { ensurePartitions, monthPartitions } from "@/db/partitions";
 import { sites, teams } from "@/db/schema";
 import { freshTestDb } from "@/test/db";
 
@@ -41,6 +41,18 @@ test("an event lands in this month's partition", async () => {
   });
   const { rows } = await pool.query("SELECT tableoid::regclass::text AS part FROM agent_events WHERE site_id = $1", [site.id]);
   assert.equal(rows[0].part, monthPartitions(now)[0].name);
+});
+
+test("concurrent partition creation from several connections all succeed", async () => {
+  const later = new Date(Date.UTC(2031, 0, 15));
+  for (let round = 0; round < 5; round++) {
+    for (const p of monthPartitions(later)) await pool.query(`DROP TABLE IF EXISTS ${p.name}`);
+    const results = await Promise.allSettled(Array.from({ length: 8 }, () => ensurePartitions(db, later)));
+    const failed = results.filter((r) => r.status === "rejected");
+    assert.equal(failed.length, 0, String((failed[0] as PromiseRejectedResult | undefined)?.reason?.cause ?? (failed[0] as PromiseRejectedResult | undefined)?.reason));
+  }
+  const { rows } = await pool.query("SELECT count(*)::int AS n FROM pg_tables WHERE tablename = ANY($1)", [monthPartitions(later).map((p) => p.name)]);
+  assert.equal(rows[0].n, 3);
 });
 
 test("an unknown category is rejected by the database", async () => {
