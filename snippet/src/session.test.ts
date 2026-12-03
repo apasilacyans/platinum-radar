@@ -84,6 +84,18 @@ test("leaving before the 20 seconds is treated as human", () => {
   assert.equal(sent[0].kind, "ai_referral");
 });
 
+test("a late score increase after the human decision stays human", () => {
+  const { session, sent, fireTimer } = setup({ staticScore: 50 });
+  session.push(ev());
+  fireTimer();
+  session.updateBehaviour(50, { untrusted: true });
+  session.push(ev(1));
+  session.flush();
+  session.end();
+  assert.equal(session.state(), "human");
+  assert.equal(sent.length, 0);
+});
+
 test("AI referrals switched off send nothing", () => {
   const { sent, fireTimer } = setup({ aiSource: "chatgpt", config: { endpoint: "x", threshold: 70, aiReferrals: false } });
   fireTimer();

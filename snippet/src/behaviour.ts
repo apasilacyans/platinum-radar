@@ -18,14 +18,17 @@ export type BehaviourSignals = {
 export type Behaviour = {
   move(t: number): void;
   click(c: ClickInput): void;
-  scroll(y: number, trusted: boolean): void;
+  scroll(y: number, trusted: boolean, t?: number): void;
   key(t: number, trusted: boolean): void;
   signals(): BehaviourSignals;
   score(): number;
 };
 
 export function createBehaviour(): Behaviour {
-  let lastMove = -Infinity;
+  // Humans click via the keyboard and scroll in fixed steps with arrow keys,
+  // PageDown or notched wheels; only pointer-less, key-less input is suspect.
+  let lastInput = -Infinity;
+  let moved = false;
   let clickWithoutPointer = false;
   let centreClicks = 0;
   let untrusted = false;
@@ -41,29 +44,30 @@ export function createBehaviour(): Behaviour {
 
   return {
     move(t) {
-      lastMove = t;
+      lastInput = t;
+      moved = true;
     },
     click(c) {
       if (!c.trusted) untrusted = true;
-      if (c.t - lastMove > 2000) clickWithoutPointer = true;
+      if (c.t - lastInput > 2000) clickWithoutPointer = true;
       const cx = c.rect.left + c.rect.width / 2;
       const cy = c.rect.top + c.rect.height / 2;
       if (Math.abs(c.x - cx) <= 1 && Math.abs(c.y - cy) <= 1) centreClicks++;
     },
-    scroll(y, trusted) {
+    scroll(y, trusted, t = Date.now()) {
       if (!trusted) untrusted = true;
       if (lastY !== null && y !== lastY) {
         const delta = Math.abs(y - lastY);
         sameDeltas = delta === lastDelta ? sameDeltas + 1 : 1;
         lastDelta = delta;
-        if (sameDeltas >= 3) uniformScroll = true;
+        if (sameDeltas >= 3 && !moved && t - lastKey >= 1000) uniformScroll = true;
       }
       lastY = y;
     },
     key(t, trusted) {
       if (!trusted) untrusted = true;
       fastRun = t - lastKey < 15 ? fastRun + 1 : 0;
-      lastKey = t;
+      lastKey = lastInput = t;
       if (fastRun >= 4) fastKeys = true;
     },
     signals,

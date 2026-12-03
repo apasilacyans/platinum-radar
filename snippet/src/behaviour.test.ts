@@ -35,6 +35,45 @@ test("three identical scroll jumps add 15", () => {
   assert.equal(b.score(), 15);
 });
 
+test("a keyboard-activated click right after a keydown is not a click without pointer", () => {
+  const b = createBehaviour();
+  b.key(1000, true);
+  b.click({ t: 1500, x: 110, y: 105, rect, trusted: true });
+  assert.equal(b.signals().clickWithoutPointer, false);
+  assert.equal(b.score(), 0);
+});
+
+test("a click 3 seconds after the last input still counts as without pointer", () => {
+  const b = createBehaviour();
+  b.move(0);
+  b.key(1000, true);
+  b.click({ t: 4000, x: 110, y: 105, rect, trusted: true });
+  assert.equal(b.signals().clickWithoutPointer, true);
+});
+
+test("uniform scroll after any pointer movement is human", () => {
+  const b = createBehaviour();
+  b.move(0);
+  for (const [i, y] of [0, 500, 1000, 1500].entries()) b.scroll(y, true, 60000 + i * 100);
+  assert.equal(b.signals().uniformScroll, false);
+  assert.equal(b.score(), 0);
+});
+
+test("uniform scroll within a second of a key press is human", () => {
+  const b = createBehaviour();
+  b.key(5000, true);
+  for (const [i, y] of [0, 40, 80, 120].entries()) b.scroll(y, true, 5100 + i * 200);
+  assert.equal(b.signals().uniformScroll, false);
+});
+
+test("uniform scroll with no pointer and no recent key is flagged", () => {
+  const b = createBehaviour();
+  b.key(1000, true);
+  for (const [i, y] of [0, 500, 1000, 1500].entries()) b.scroll(y, true, 5000 + i * 100);
+  assert.equal(b.signals().uniformScroll, true);
+  assert.equal(b.score(), 15);
+});
+
 test("five keystrokes under 15 ms apart add 25", () => {
   const b = createBehaviour();
   for (const t of [0, 10, 20, 30, 40]) b.key(t, true);
