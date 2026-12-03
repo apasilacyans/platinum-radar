@@ -83,7 +83,7 @@ test("forwarded-IP and credential-like headers are never stored", () => {
   assert.deepEqual(Object.keys(headers).sort(), ["accept-language", "user-agent"]);
 });
 
-const headersOf = (row: { raw: unknown }) => (row.raw as { headers: Record<string, string> }).headers;
+const headersOf = (row: { raw?: unknown }) => (row.raw as { headers: Record<string, string> }).headers;
 
 test("more forwarded-IP header names are never stored", () => {
   const names = ["Client-IP", "X-Forwarded", "Forwarded-For", "X-Originating-IP", "X-Remote-IP", "X-Remote-Addr", "X-Azure-ClientIP", "X-Azure-SocketIP", "DO-Connecting-IP", "Fly-Client-IP", "X-NF-Client-Connection-IP", "X-Vercel-Forwarded-For", "X-AppEngine-User-IP"];

@@ -28,6 +28,17 @@ export async function createOwner(db: Db, input: { email: string; passwordHash: 
   });
 }
 
+// Checks for an owner before hashing, so a claimed install's /setup costs no argon2 work.
+// createOwner still re-checks under its lock for submissions that race the first one.
+export async function claimOwner(
+  db: Db,
+  input: { email: string; password: string },
+  hash: (password: string) => Promise<string>,
+): Promise<{ userId: string; teamId: string }> {
+  if ((await countUsers(db)) > 0) throw new OwnerExistsError();
+  return createOwner(db, { email: input.email, passwordHash: await hash(input.password) });
+}
+
 export async function findUserByEmail(db: Db, email: string) {
   const [row] = await db.select().from(users).where(eq(users.email, email)).limit(1);
   return row ?? null;
