@@ -4,6 +4,9 @@
 export type RobotsRule = { allow: boolean; pattern: string };
 export type RobotsGroup = { agents: string[]; rules: RobotsRule[] };
 
+// Bodies may be up to 500 KB, so these bound the per-request cost of isAllowed.
+export const MAX_RULES = 2000;
+const MAX_GROUPS = 200;
 const MAX_PATTERN_LENGTH = 512;
 const MAX_PATH_LENGTH = 2048;
 
@@ -11,6 +14,7 @@ export function parseRobots(text: string): RobotsGroup[] {
   const groups: RobotsGroup[] = [];
   let current: RobotsGroup | null = null;
   let lastWasAgent = false;
+  let ruleCount = 0;
   for (const rawLine of text.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/)) {
     const line = rawLine.replace(/#.*$/, "").trim();
     const sep = line.indexOf(":");
@@ -18,17 +22,24 @@ export function parseRobots(text: string): RobotsGroup[] {
     const key = line.slice(0, sep).trim().toLowerCase();
     const value = line.slice(sep + 1).trim();
     if (key === "user-agent") {
-      if (!current || !lastWasAgent) {
-        current = { agents: [], rules: [] };
-        groups.push(current);
+      if (!lastWasAgent) {
+        current = groups.length < MAX_GROUPS ? { agents: [], rules: [] } : null;
+        if (current) groups.push(current);
       }
-      current.agents.push(value.toLowerCase());
+      current?.agents.push(value.toLowerCase());
       lastWasAgent = true;
       continue;
     }
     lastWasAgent = false;
-    if ((key === "allow" || key === "disallow") && current && value !== "" && value.length <= MAX_PATTERN_LENGTH) {
+    if (
+      (key === "allow" || key === "disallow") &&
+      current &&
+      value !== "" &&
+      value.length <= MAX_PATTERN_LENGTH &&
+      ruleCount < MAX_RULES
+    ) {
       current.rules.push({ allow: key === "allow", pattern: value });
+      ruleCount++;
     }
   }
   return groups;
@@ -38,6 +49,7 @@ export function parseRobots(text: string): RobotsGroup[] {
 // O(pattern × path): no regex, and backtracking only to the last `*` seen.
 function matches(pattern: string, path: string): boolean {
   const anchored = pattern.endsWith("$");
+  if (anchored && path.length > MAX_PATH_LENGTH) return false;
   let p = (anchored ? pattern.slice(0, -1) : pattern).replace(/\*+/g, "*");
   if (!anchored && !p.endsWith("*")) p += "*";
   const s = path.slice(0, MAX_PATH_LENGTH);
