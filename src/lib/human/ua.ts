@@ -21,7 +21,13 @@ export function parseUserAgent(ua: string | null | undefined): UserAgentFamily {
           : /Linux/.test(text)
             ? "linux"
             : "other";
-  const device: DeviceFamily = /iPad|Tablet/.test(text) ? "tablet" : /Mobile|Android/.test(text) ? "mobile" : "desktop";
+  const device: DeviceFamily = /iPad|Tablet/.test(text)
+    ? "tablet"
+    : /Mobile|Android/.test(text)
+      ? "mobile"
+      : os === "windows" || os === "macos" || os === "linux"
+        ? "desktop"
+        : "other";
   const browser: BrowserFamily = /Edg\//.test(text)
     ? "edge"
     : /Chrome\/|CriOS\//.test(text)

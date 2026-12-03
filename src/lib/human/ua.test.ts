@@ -18,4 +18,5 @@ test("parses the common families and nothing else", () => {
   assert.equal(parseUserAgent("Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0").browser, "firefox");
   assert.deepEqual(parseUserAgent(""), { device: "other", browser: "other", os: "other" });
   assert.deepEqual(parseUserAgent(null), { device: "other", browser: "other", os: "other" });
+  assert.deepEqual(parseUserAgent("curl/8.4.0"), { device: "other", browser: "other", os: "other" });
 });
