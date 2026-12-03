@@ -1,7 +1,7 @@
 // src/lib/agent-detect/robots.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isAllowed, MAX_GROUP_PATTERN_CHARS, MAX_RULES, parseRobots } from "./robots";
+import { isAllowed, MAX_FILE_PATTERN_CHARS, MAX_RULES, parseRobots } from "./robots";
 
 const ROBOTS = "\uFEFF# comment\r\nUser-agent: GPTBot\r\nDisallow: /private\r\n\r\nUSER-AGENT: *\r\nDisallow: /admin\r\nAllow: /admin/public\r\nDisallow: /*.pdf$\r\nSitemap: https://example.com/sitemap.xml\r\n";
 
@@ -86,11 +86,45 @@ test("the same hostile robots.txt parsed and evaluated stays under 50 ms per cal
   assert.ok(elapsed < 50, `took ${elapsed.toFixed(1)}ms`);
 });
 
-test("pattern characters per group are capped at 32 KB", () => {
+// indexOf is quadratic when a segment's suffix matches and the mismatch sits near its front.
+const QUADRATIC_PATTERN = `/*${"a".repeat(255)}b${"a".repeat(254)}`;
+const ONE_GROUP = `User-agent: gptbot\n${`Disallow: ${QUADRATIC_PATTERN}\n`.repeat(MAX_RULES)}`;
+const REPEATED_GROUPS = `User-agent: gptbot\nDisallow: ${QUADRATIC_PATTERN}\n`.repeat(Math.floor(500_000 / (QUADRATIC_PATTERN.length + 30)));
+const patternChars = (groups: ReturnType<typeof parseRobots>) => groups.flatMap((g) => g.rules).reduce((n, r) => n + r.pattern.length, 0);
+
+test("pattern characters are capped at 32 KB per file, even across repeated groups", () => {
+  assert.ok(REPEATED_GROUPS.length <= 500_000 && REPEATED_GROUPS.length > 480_000);
+  for (const text of [ONE_GROUP, REPEATED_GROUPS]) {
+    const total = patternChars(parseRobots(text));
+    assert.ok(total <= MAX_FILE_PATTERN_CHARS, `kept ${total} characters`);
+    assert.ok(total > MAX_FILE_PATTERN_CHARS - QUADRATIC_PATTERN.length);
+  }
+});
+
+test("a single call against quadratic indexOf shapes stays under 50 ms", () => {
+  for (const text of [ONE_GROUP, REPEATED_GROUPS]) {
+    const rules = parseRobots(text);
+    const path = `/${"a".repeat(2047)}`;
+    const start = performance.now();
+    const result = isAllowed(rules, "GPTBot", path);
+    const elapsed = performance.now() - start;
+    assert.equal(result, true);
+    assert.ok(elapsed < 50, `took ${elapsed.toFixed(1)}ms`);
+  }
+});
+
+test("a spent deadline makes the verdict unknown", () => {
+  const rules = parseRobots("User-agent: *\nDisallow: /private\n");
+  assert.equal(isAllowed(rules, "x", "/private/a", performance.now() - 1), null);
+  assert.equal(isAllowed(rules, "x", "/private/a", performance.now() + 1000), false);
+  assert.equal(isAllowed(rules, "x", "/private/a"), false);
+});
+
+test("the file-wide cap still keeps the first 32 KB of a single group", () => {
   const rules = parseRobots(`User-agent: *\n${`Disallow: ${HOSTILE_PATTERN}\n`.repeat(MAX_RULES)}`);
   const total = rules[0].rules.reduce((n, r) => n + r.pattern.length, 0);
-  assert.ok(total <= MAX_GROUP_PATTERN_CHARS, `kept ${total} characters`);
-  assert.equal(rules[0].rules.length, Math.floor(MAX_GROUP_PATTERN_CHARS / HOSTILE_PATTERN.length));
+  assert.ok(total <= MAX_FILE_PATTERN_CHARS, `kept ${total} characters`);
+  assert.equal(rules[0].rules.length, Math.floor(MAX_FILE_PATTERN_CHARS / HOSTILE_PATTERN.length));
 });
 
 test("several wildcards match segments in order", () => {

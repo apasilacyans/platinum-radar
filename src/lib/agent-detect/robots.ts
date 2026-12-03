@@ -9,12 +9,13 @@ export const MAX_RULES = 2000;
 const MAX_GROUPS = 200;
 const MAX_PATTERN_LENGTH = 512;
 const MAX_PATH_LENGTH = 2048;
-export const MAX_GROUP_PATTERN_CHARS = 32 * 1024;
+// Per file, not per group: repeating `User-agent` blocks must not multiply the budget.
+export const MAX_FILE_PATTERN_CHARS = 32 * 1024;
 
 export function parseRobots(text: string): RobotsGroup[] {
   const groups: RobotsGroup[] = [];
   let current: RobotsGroup | null = null;
-  let currentChars = 0;
+  let patternChars = 0;
   let lastWasAgent = false;
   let ruleCount = 0;
   for (const rawLine of text.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/)) {
@@ -26,7 +27,6 @@ export function parseRobots(text: string): RobotsGroup[] {
     if (key === "user-agent") {
       if (!lastWasAgent) {
         current = groups.length < MAX_GROUPS ? { agents: [], rules: [] } : null;
-        currentChars = 0;
         if (current) groups.push(current);
       }
       current?.agents.push(value.toLowerCase());
@@ -40,19 +40,20 @@ export function parseRobots(text: string): RobotsGroup[] {
       value !== "" &&
       value.length <= MAX_PATTERN_LENGTH &&
       ruleCount < MAX_RULES &&
-      currentChars + value.length <= MAX_GROUP_PATTERN_CHARS
+      patternChars + value.length <= MAX_FILE_PATTERN_CHARS
     ) {
       current.rules.push({ allow: key === "allow", pattern: value });
       ruleCount++;
-      currentChars += value.length;
+      patternChars += value.length;
     }
   }
   return groups;
 }
 
-// Tenants control both robots.txt and request paths, so matching must stay roughly linear in
-// the path: no regex and no backtracking. With only `*` wildcards, taking the leftmost match of
-// each segment in turn is exact, because a later start can only leave less room for the rest.
+// Tenants control both robots.txt and request paths: no regex and no backtracking. With only `*`
+// wildcards, taking the leftmost match of each segment in turn is exact, because a later start
+// can only leave less room for the rest. indexOf can still be quadratic on hostile segments, so
+// the hard bound is the caller's deadline in isAllowed.
 function matches(pattern: string, path: string): boolean {
   const anchored = pattern.endsWith("$");
   if (anchored && path.length > MAX_PATH_LENGTH) return false;
@@ -71,13 +72,15 @@ function matches(pattern: string, path: string): boolean {
   return anchored ? s.length - tail.length >= pos && s.endsWith(tail) : s.indexOf(tail, pos) !== -1;
 }
 
-export function isAllowed(groups: RobotsGroup[] | null, token: string, path: string): boolean | null {
+// `deadline` is a performance.now() value; once it passes, the verdict is unknown (null).
+export function isAllowed(groups: RobotsGroup[] | null, token: string, path: string, deadline = Infinity): boolean | null {
   if (!groups) return null;
   const t = token.toLowerCase();
   const own = groups.filter((g) => g.agents.includes(t));
   const applicable = own.length > 0 ? own : groups.filter((g) => g.agents.includes("*"));
   let best: { len: number; allow: boolean } | null = null;
   for (const rule of applicable.flatMap((g) => g.rules)) {
+    if (performance.now() > deadline) return null;
     if (!matches(rule.pattern, path)) continue;
     const len = rule.pattern.length;
     if (!best || len > best.len || (len === best.len && rule.allow)) best = { len, allow: rule.allow };

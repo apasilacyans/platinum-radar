@@ -208,6 +208,39 @@ test("a 50-event batch against a hostile robots.txt with distinct long paths enr
   assert.ok(elapsed < 250, `took ${elapsed.toFixed(1)}ms`);
 });
 
+const QUADRATIC = `/*${"a".repeat(255)}b${"a".repeat(254)}`;
+const distinctLongPaths = () => Array.from({ length: 50 }, (_, i) => `/${"a".repeat(1997 + i)}`);
+const timedBatch = (robots: EnrichContext["site"]["robots"]) => {
+  const hostile: EnrichContext = { ...ctx, site: { ...ctx.site, robots } };
+  const hits = distinctLongPaths().map((p) => hit("GPTBot/1.2", "20.171.206.5", p));
+  const start = performance.now();
+  const rows = enrichServerBatch(server(...hits), hostile);
+  return { rows, elapsed: performance.now() - start };
+};
+
+test("quadratic indexOf shapes: a 50-event batch in one capped group enriches in under 100 ms", () => {
+  const { rows, elapsed } = timedBatch(parseRobots(`User-agent: gptbot\n${`Disallow: ${QUADRATIC}\n`.repeat(2000)}`));
+  assert.equal(rows.length, 50);
+  assert.ok(elapsed < 100, `took ${elapsed.toFixed(1)}ms`);
+});
+
+test("quadratic indexOf shapes: a 50-event batch against 500 KB of repeated groups enriches in under 100 ms", () => {
+  const text = `User-agent: gptbot\nDisallow: ${QUADRATIC}\n`.repeat(Math.floor(500_000 / (QUADRATIC.length + 30)));
+  const { rows, elapsed } = timedBatch(parseRobots(text));
+  assert.equal(rows.length, 50);
+  assert.ok(elapsed < 100, `took ${elapsed.toFixed(1)}ms`);
+});
+
+test("once the per-batch robots budget is spent, later events get robotsAllowed null", () => {
+  const robots = [{ agents: ["gptbot"], rules: Array.from({ length: 2000 }, () => ({ allow: false, pattern: QUADRATIC })) }];
+  const { rows, elapsed } = timedBatch(robots);
+  assert.ok(elapsed < 100, `took ${elapsed.toFixed(1)}ms`);
+  assert.equal(rows[0].robotsAllowed, null, "even the first event is too slow for 2000 unparsed rules");
+  assert.ok(rows.every((r) => r.robotsAllowed === null));
+  const fast = enrichServerBatch(server(hit("GPTBot/1.2", "20.171.206.5", "/private/x")), ctx);
+  assert.equal(fast[0].robotsAllowed, false, "a normal robots.txt still gets a verdict");
+});
+
 test("robots is evaluated once per token and path within a batch", () => {
   let calls = 0;
   const rules = [{ allow: false, pattern: "/private" }];

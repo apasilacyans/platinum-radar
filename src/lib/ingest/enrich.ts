@@ -122,12 +122,17 @@ function storableHeaders(raw: Record<string, string>, keepFull: boolean): Record
   return headers;
 }
 
+// Robots matching is tenant-controlled work on the shared event loop, so each batch gets one
+// time budget; events after it is spent get an unknown (null) verdict.
+const ROBOTS_BUDGET_MS = 25;
+
 // A batch often repeats one agent on one path; evaluate robots once per (token, path).
 function robotsMemo(robots: RobotsGroup[] | null) {
+  const deadline = performance.now() + ROBOTS_BUDGET_MS;
   const seen = new Map<string, boolean | null>();
   return (token: string, path: string): boolean | null => {
     const key = `${token}\n${path}`;
-    if (!seen.has(key)) seen.set(key, isAllowed(robots, token, path));
+    if (!seen.has(key)) seen.set(key, isAllowed(robots, token, path, deadline));
     return seen.get(key)!;
   };
 }
