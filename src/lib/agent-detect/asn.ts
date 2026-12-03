@@ -116,7 +116,8 @@ export async function loadAsnLookup(
 ): Promise<AsnLookup> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const now = (opts.now ?? new Date()).getTime();
-  const file = path.join(dataDir, ASN_FILE);
+  // Without the comment, Turbopack traces every local ASN cache into the standalone output.
+  const file = path.join(/* turbopackIgnore: true */ dataDir, ASN_FILE);
   const info = await stat(file).catch(() => null);
 
   // A fresh cache that fails to read or parse counts as absent, so we download.
