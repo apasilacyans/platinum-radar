@@ -9,9 +9,10 @@ type Props = {
   title: string;
   intro: string;
   submitLabel: string;
+  passwordAutoComplete: "new-password" | "current-password";
 };
 
-export function AuthForm({ action, title, intro, submitLabel }: Props) {
+export function AuthForm({ action, title, intro, submitLabel, passwordAutoComplete }: Props) {
   const [state, formAction, pending] = useActionState(action, { error: null });
   return (
     <main className="mx-auto mt-24 max-w-sm rounded-xl bg-white p-8 shadow">
@@ -24,7 +25,7 @@ export function AuthForm({ action, title, intro, submitLabel }: Props) {
         </label>
         <label className="block text-sm">
           Password
-          <input name="password" type="password" required minLength={10} autoComplete="current-password" className="mt-1 w-full rounded border px-3 py-2" />
+          <input name="password" type="password" required minLength={10} autoComplete={passwordAutoComplete} className="mt-1 w-full rounded border px-3 py-2" />
         </label>
         {state.error && (
           <p role="alert" className="text-sm text-red-600">

@@ -13,8 +13,9 @@ export function readSession(token: string | undefined, now: Date, secret: string
   if (!token) return null;
   const [payload, sig] = token.split(".");
   if (!payload || !sig) return null;
-  const expected = mac(payload, secret);
-  if (sig.length !== expected.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  const given = Buffer.from(sig);
+  const expected = Buffer.from(mac(payload, secret));
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
   try {
     const { uid, exp } = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
     if (typeof uid !== "string" || typeof exp !== "number" || exp < now.getTime()) return null;

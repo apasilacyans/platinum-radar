@@ -21,3 +21,8 @@ test("tampered, wrong-secret, expired, and garbage tokens are rejected", () => {
   assert.equal(readSession("garbage.garbage", NOW, SECRET), null);
   assert.equal(readSession(undefined, NOW, SECRET), null);
 });
+
+test("a signature with the right character length but non-ASCII bytes is rejected, not thrown", () => {
+  const [payload, sig] = signSession("user-1", NOW, SECRET).split(".");
+  assert.equal(readSession(`${payload}.${"é".repeat(sig.length)}`, NOW, SECRET), null);
+});

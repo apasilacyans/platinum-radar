@@ -12,8 +12,11 @@ import { createOwner, findUserByEmail, OwnerExistsError } from "./users";
 
 export type AuthState = { error: string | null };
 
+let dummy: Promise<string> | undefined;
+const dummyHash = () => (dummy ??= hashPassword("radar-dummy-password-never-matches"));
+
 const credentials = z.object({
-  email: z.email().transform((s) => s.trim().toLowerCase()),
+  email: z.string().trim().toLowerCase().pipe(z.email()),
   password: z.string().min(10).max(200),
 });
 
@@ -34,7 +37,9 @@ export async function loginAction(_prev: AuthState, form: FormData): Promise<Aut
   const parsed = credentials.safeParse({ email: form.get("email"), password: form.get("password") });
   if (!parsed.success) return { error: "Wrong email or password." };
   const user = await findUserByEmail(db(), parsed.data.email);
-  if (!user || !(await verifyPassword(user.passwordHash, parsed.data.password))) return { error: "Wrong email or password." };
+  // Unknown emails still pay for an argon2 verify so response time does not reveal which emails exist.
+  const ok = await verifyPassword(user?.passwordHash ?? (await dummyHash()), parsed.data.password);
+  if (!user || !ok) return { error: "Wrong email or password." };
   await startSession(user.id);
   redirect("/sites");
 }
