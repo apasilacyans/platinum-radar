@@ -2,6 +2,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import type { Db } from "@/db";
 import { sites } from "@/db/schema";
+import { normalizeDomain } from "./domain";
 import { generateKeys, hashKey } from "./keys";
 
 export type SiteRow = typeof sites.$inferSelect;
@@ -26,15 +27,17 @@ function isUniqueViolation(err: unknown, constraint: string): boolean {
 }
 
 export async function createSite(db: Db, input: NewSite): Promise<{ site: SiteRow; publicKey: string; secretKey: string }> {
+  const domain = normalizeDomain(input.domain);
+  if (!domain) throw new Error(`Invalid domain: ${input.domain}`);
   const { publicKey, secretKey } = generateKeys();
   try {
     const [site] = await db
       .insert(sites)
-      .values({ ...input, publicKey, secretKeyHash: hashKey(secretKey) })
+      .values({ ...input, domain, publicKey, secretKeyHash: hashKey(secretKey) })
       .returning();
     return { site, publicKey, secretKey };
   } catch (err) {
-    if (isUniqueViolation(err, "sites_team_domain")) throw new SiteExistsError(input.domain);
+    if (isUniqueViolation(err, "sites_team_domain")) throw new SiteExistsError(domain);
     throw err;
   }
 }

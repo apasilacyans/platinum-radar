@@ -29,6 +29,23 @@ test("the same domain twice in one team is refused", async () => {
   );
 });
 
+test("domains are normalised, so www and case variants collide", async () => {
+  const { team, site } = await seedSite(db, "WWW.Normal.example");
+  assert.equal(site.domain, "normal.example");
+  await assert.rejects(
+    createSite(db, { teamId: team.id, domain: "normal.example", robotsTxt: null, robotsFetchedAt: null, llmsPaths: [] }),
+    SiteExistsError,
+  );
+});
+
+test("an invalid domain is refused", async () => {
+  const { team } = await seedSite(db, "valid.example");
+  await assert.rejects(
+    createSite(db, { teamId: team.id, domain: "192.168.1.1", robotsTxt: null, robotsFetchedAt: null, llmsPaths: [] }),
+    /Invalid domain/,
+  );
+});
+
 test("getSite does not return another team's site", async () => {
   const { site } = await seedSite(db, "mine.example");
   const [other] = await db.insert(teams).values({ name: "Other" }).returning();
