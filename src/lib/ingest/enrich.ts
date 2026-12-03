@@ -23,7 +23,29 @@ export type SiteContext = {
 
 export type EnrichContext = { site: SiteContext; ranges: RangeIndex; asn: AsnLookup; salt: string; now: Date };
 
-const STRIPPED_HEADERS = new Set(["cookie", "authorization", "proxy-authorization", "set-cookie"]);
+// Denylist: everything else about a bot request is kept. Forwarded-IP headers would leak the
+// full client IP past the truncation rule; the rest carry credentials.
+const STRIPPED_HEADERS = new Set([
+  "cookie",
+  "authorization",
+  "proxy-authorization",
+  "set-cookie",
+  "x-amz-security-token",
+  "x-forwarded-for",
+  "x-real-ip",
+  "forwarded",
+  "cf-connecting-ip",
+  "cf-connecting-ipv6",
+  "true-client-ip",
+  "x-client-ip",
+  "x-cluster-client-ip",
+  "fastly-client-ip",
+  "x-original-forwarded-for",
+  "x-envoy-external-address",
+]);
+const CREDENTIAL_HEADER = /(^|-)(api-?key|auth|token|secret|session|csrf|xsrf|password)(-|$)/i;
+const PRECISE_CF_FIELDS = ["city", "postalCode", "latitude", "longitude", "metroCode", "region", "regionCode", "timezone"];
+const MAX_UA_CHARS = 1024;
 const HOUR_MS = 3_600_000;
 const FUTURE_MS = 300_000;
 
@@ -33,14 +55,33 @@ export function clampTs(t: number, now: Date): Date {
 }
 
 function networkFields(ip: string | null, inVendorRange: boolean, asn: AsnLookup) {
-  if (!ip) return { ip: null, asn: null, asOrg: null, country: null };
+  if (!ip) return { keepFull: false, fields: { ip: null, asn: null, asOrg: null, country: null } };
   const info = asn(ip);
+  const keepFull = inVendorRange || isHostingNetwork(info);
   return {
-    ip: storableIp(ip, inVendorRange || isHostingNetwork(info)),
-    asn: info?.asn ?? null,
-    asOrg: info?.org ?? null,
-    country: info?.country ?? null,
+    keepFull,
+    fields: {
+      ip: storableIp(ip, keepFull),
+      asn: info?.asn ?? null,
+      asOrg: info?.org ?? null,
+      country: info?.country ?? null,
+    },
   };
+}
+
+function storableHeaders(raw: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(raw)) {
+    const k = name.toLowerCase();
+    if (STRIPPED_HEADERS.has(k) || CREDENTIAL_HEADER.test(k)) continue;
+    headers[k] = k === "user-agent" ? value.slice(0, MAX_UA_CHARS) : value;
+  }
+  return headers;
+}
+
+function storableCf(cf: Record<string, unknown> | null, keepFull: boolean): Record<string, unknown> | null {
+  if (!cf || keepFull) return cf;
+  return Object.fromEntries(Object.entries(cf).filter(([k]) => !PRECISE_CF_FIELDS.includes(k)));
 }
 
 export function enrichSnippetBatch(
@@ -50,7 +91,7 @@ export function enrichSnippetBatch(
 ): EventRow[] {
   const def = identifyAgent(req.userAgent);
   const ip = normalizeIp(req.ip);
-  const net = networkFields(ip, false, ctx.asn);
+  const net = networkFields(ip, false, ctx.asn).fields;
   const vid = visitId(ctx.salt, ctx.site.id, ip ?? "", req.userAgent);
   const agent = def?.name ?? batch.agentHint ?? "Unknown browser agent";
 
@@ -71,7 +112,7 @@ export function enrichSnippetBatch(
     isLlms: isLlmsPath(e.path, ctx.site.llmsPaths),
     raw: {
       data: e.data,
-      userAgent: req.userAgent,
+      userAgent: req.userAgent.slice(0, MAX_UA_CHARS),
       ...(i === 0 && batch.fingerprint ? { fingerprint: batch.fingerprint } : {}),
       ...(i === 0 && batch.signals ? { signals: batch.signals } : {}),
     },
@@ -80,16 +121,12 @@ export function enrichSnippetBatch(
 
 export function enrichServerBatch(batch: ServerBatch, ctx: EnrichContext): EventRow[] {
   return batch.hits.map((h) => {
-    const headers = Object.fromEntries(
-      Object.entries(h.headers)
-        .map(([k, v]) => [k.toLowerCase(), v] as const)
-        .filter(([k]) => !STRIPPED_HEADERS.has(k)),
-    );
-    const ua = headers["user-agent"] ?? "";
+    const ua = Object.entries(h.headers).find(([k]) => k.toLowerCase() === "user-agent")?.[1] ?? "";
     const def = identifyAgent(ua);
     const ip = normalizeIp(h.ip);
     const verification = verifyServerHit(def, ip, ctx.ranges);
     const inVendorRange = verification === "verified" || (ip !== null && ctx.ranges.containsAny(ip));
+    const net = networkFields(ip, inVendorRange, ctx.asn);
 
     return {
       teamId: ctx.site.teamId,
@@ -103,10 +140,17 @@ export function enrichServerBatch(batch: ServerBatch, ctx: EnrichContext): Event
       score: null,
       type: "request",
       path: h.path,
-      ...networkFields(ip, inVendorRange, ctx.asn),
+      ...net.fields,
       robotsAllowed: def ? isAllowed(ctx.site.robots, def.robotsToken, h.path) : null,
       isLlms: isLlmsPath(h.path, ctx.site.llmsPaths),
-      raw: { method: h.method, headers, status: h.status, bytes: h.bytes, ttfbMs: h.ttfbMs, cf: h.cf },
+      raw: {
+        method: h.method,
+        headers: storableHeaders(h.headers),
+        status: h.status,
+        bytes: h.bytes,
+        ttfbMs: h.ttfbMs,
+        cf: storableCf(h.cf, net.keepFull),
+      },
     };
   });
 }

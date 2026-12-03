@@ -58,6 +58,49 @@ test("cookies and auth headers are never stored", () => {
   assert.equal(headers.accept, "*/*");
 });
 
+test("forwarded-IP and credential-like headers are never stored", () => {
+  const h = {
+    ...hit("GPTBot/1.2", "81.17.42.9"),
+    headers: {
+      "User-Agent": "GPTBot/1.2",
+      "Accept-Language": "en-US",
+      "X-Forwarded-For": "81.17.42.9",
+      "CF-Connecting-IP": "81.17.42.9",
+      Forwarded: "for=81.17.42.9",
+      "X-Real-IP": "81.17.42.9",
+      "True-Client-IP": "81.17.42.9",
+      "X-Api-Key": "k",
+      "X-Auth-Token": "t",
+      "X-Amz-Security-Token": "a",
+      "X-CSRF-Token": "c",
+      "Proxy-Authorization": "Basic x",
+      "Set-Cookie": "a=1",
+      COOKIE: "b=2",
+    },
+  };
+  const [row] = enrichServerBatch(server(h), ctx);
+  const headers = (row.raw as { headers: Record<string, string> }).headers;
+  assert.deepEqual(Object.keys(headers).sort(), ["accept-language", "user-agent"]);
+});
+
+test("precise Cloudflare location is dropped only when the IP is truncated", () => {
+  const cf = { asn: 3320, country: "DE", city: "Berlin", postalCode: "10115", latitude: "52.5", longitude: "13.4", metroCode: "1", region: "Berlin", regionCode: "BE", timezone: "Europe/Berlin", colo: "FRA" };
+  const [home] = enrichServerBatch(server({ ...hit("GPTBot/1.2", "81.17.42.9"), cf }), ctx);
+  assert.deepEqual((home.raw as Record<string, unknown>).cf, { asn: 3320, country: "DE", colo: "FRA" });
+  const [cloud] = enrichServerBatch(server({ ...hit("GPTBot/1.2", "20.171.206.5"), cf }), ctx);
+  assert.deepEqual((cloud.raw as Record<string, unknown>).cf, cf);
+});
+
+test("stored user agents are capped at 1024 characters", () => {
+  const ua = "GPTBot/1.2 " + "x".repeat(3000);
+  const [srv] = enrichServerBatch(server({ ...hit(ua, "20.171.206.5"), headers: { "User-Agent": ua } }), ctx);
+  assert.equal(srv.agent, "GPTBot");
+  assert.equal((srv.raw as { headers: Record<string, string> }).headers["user-agent"].length, 1024);
+  const batch: SnippetBatch = { kind: "snippet", key: "pk_abcdefghijklmnopqrstuvwx", score: 90, agentHint: null, events: [{ type: "pageview", t: NOW.getTime(), path: "/", data: {} }] };
+  const [snip] = enrichSnippetBatch(batch, { ip: "81.17.42.9", userAgent: "Mozilla/5.0 " + "y".repeat(3000) }, ctx);
+  assert.equal((snip.raw as { userAgent: string }).userAgent.length, 1024);
+});
+
 test("a fake GPTBot from a home network is spoofed and its IP truncated", () => {
   const [row] = enrichServerBatch(server(hit("GPTBot/1.2", "81.17.42.9")), ctx);
   assert.equal(row.verification, "spoofed");
