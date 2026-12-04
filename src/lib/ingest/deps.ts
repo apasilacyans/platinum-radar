@@ -19,7 +19,7 @@ export function ingestDeps(): IngestDeps {
   const secretKeys = createSiteCache((k) => findSiteBySecretKey(database, k));
   deps = {
     db: database,
-    config: { threshold: e.DETECTION_THRESHOLD, aiReferrals: e.AI_REFERRALS === "on" },
+    config: { threshold: e.DETECTION_THRESHOLD, aiReferrals: e.AI_REFERRALS === "on", humanAnalytics: e.HUMAN_ANALYTICS === "on" },
     sitesByPublicKey: createSiteCache((k) => findSiteByPublicKey(database, k)),
     sitesBySecretKey: secretKeys,
     peekSecretKey: secretKeys.peek,

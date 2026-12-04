@@ -3,9 +3,12 @@ import { notFound } from "next/navigation";
 import { db } from "@/db";
 import { requireUser } from "@/lib/auth/current";
 import { env } from "@/lib/env";
+import { humanPanel, lastDays } from "@/lib/human/queries";
 import { daysAgo, recentEvents, referralTotals } from "@/lib/sites/queries";
 import { getSite } from "@/lib/sites/repo";
 import { snippetTag } from "@/lib/sites/snippet-tag";
+import { InstallWait } from "./InstallWait";
+import { PeoplePanel } from "./PeoplePanel";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -17,7 +20,13 @@ export default async function SitePage({ params }: { params: Promise<{ id: strin
   if (!site) notFound();
 
   const since = daysAgo(7).toISOString().slice(0, 10);
-  const [events, referrals] = await Promise.all([recentEvents(db(), site.id), referralTotals(db(), site.id, since)]);
+  const now = new Date();
+  const [events, referrals, panel] = await Promise.all([
+    recentEvents(db(), site.id),
+    referralTotals(db(), site.id, since),
+    humanPanel(db(), site.id, lastDays(now, 7)),
+  ]);
+  const tag = snippetTag(env().APP_URL, site.publicKey);
   const robots = site.robotsTxt === null ? "could not be read" : site.robotsTxt === "" ? "none (everything allowed)" : "found";
 
   return (
@@ -31,8 +40,14 @@ export default async function SitePage({ params }: { params: Promise<{ id: strin
 
       <section className="rounded-xl bg-white p-6 shadow">
         <h2 className="mb-2 font-medium">Install</h2>
-        <pre className="overflow-x-auto rounded bg-slate-900 p-4 text-sm text-slate-100">{snippetTag(env().APP_URL, site.publicKey)}</pre>
+        {panel.seen ? (
+          <pre className="overflow-x-auto rounded bg-slate-900 p-4 text-sm text-slate-100">{tag}</pre>
+        ) : (
+          <InstallWait siteId={site.id} tag={tag} since={now.toISOString()} />
+        )}
       </section>
+
+      {panel.seen ? <PeoplePanel panel={panel} /> : null}
 
       <section className="rounded-xl bg-white p-6 shadow">
         <h2 className="mb-2 font-medium">Visitors sent by AI answers (last 7 days)</h2>

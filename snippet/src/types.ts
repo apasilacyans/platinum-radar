@@ -17,4 +17,4 @@ export type StaticSignals = {
 
 export type AiSource = "chatgpt" | "perplexity" | "claude" | "gemini" | "copilot";
 
-export type Config = { endpoint: string; threshold: number; aiReferrals: boolean };
+export type Config = { endpoint: string; threshold: number; aiReferrals: boolean; humanAnalytics: boolean };

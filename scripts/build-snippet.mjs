@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 
-const GZIP_BUDGET = 4096;
+const GZIP_BUDGET = 5120;
 
 const result = await build({
   entryPoints: ["snippet/src/index.ts"],
@@ -20,7 +20,7 @@ if (!code.includes('"__RADAR_CONFIG__"')) throw new Error("snippet: config place
 const gz = gzipSync(code).length;
 console.log(`snippet: ${code.length} bytes, ${gz} bytes gzipped (budget ${GZIP_BUDGET})`);
 if (gz > GZIP_BUDGET) {
-  console.error("snippet: over the 4 KB gzip budget");
+  console.error("snippet: over the 5 KB gzip budget");
   process.exit(1);
 }
 

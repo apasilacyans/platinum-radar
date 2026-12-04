@@ -16,7 +16,7 @@ const asn: AsnLookup = (ip) =>
       : null;
 
 const ctx: EnrichContext = {
-  site: { id: "site-1", teamId: "team-1", domain: "example.com", robots: parseRobots("User-agent: GPTBot\nDisallow: /private"), llmsPaths: ["/llms-pricing.txt"] },
+  site: { id: "site-1", teamId: "team-1", domain: "example.com", robots: parseRobots("User-agent: GPTBot\nDisallow: /private"), llmsPaths: ["/llms-pricing.txt"], humanAnalytics: true },
   ranges: buildRangeIndex([{ agent: "GPTBot", cidr: "20.171.206.0/24" }]),
   asn,
   salt: "salt",

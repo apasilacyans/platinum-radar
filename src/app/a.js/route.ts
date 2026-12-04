@@ -11,6 +11,7 @@ export async function GET() {
     endpoint: new URL("/api/collect", e.APP_URL).toString(),
     threshold: e.DETECTION_THRESHOLD,
     aiReferrals: e.AI_REFERRALS === "on",
+    humanAnalytics: e.HUMAN_ANALYTICS === "on",
   };
   const body = SNIPPET_JS.replace('"__RADAR_CONFIG__"', () => JSON.stringify(JSON.stringify(config)));
   return new Response(body, {
