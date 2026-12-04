@@ -142,11 +142,13 @@ export function PeoplePanel({ panel }: { panel: HumanPanel }) {
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <div className="h-2 rounded-sm bg-slate-700" style={{ width: `${(d.humans / maxDay) * 70}%` }} />
-                  <span>{d.humans} people</span>
+                  <span>{d.humans === 1 ? "1 page view" : `${d.humans} page views`}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="h-2 rounded-sm bg-slate-300" style={{ width: `${(d.agents / maxDay) * 70}%` }} />
-                  <span className="text-slate-600">{d.agents} agents</span>
+                  <span className="text-slate-600">
+                    {d.agents === 1 ? "1 page view" : `${d.agents} page views`}
+                  </span>
                 </div>
               </div>
             </li>
