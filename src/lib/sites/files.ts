@@ -85,6 +85,17 @@ async function fetchFile(url: string, fetchImpl: FetchLike, resolveHost: Resolve
   }
 }
 
+// Capped public GET returning the body text only for a 2xx answer. A refused (non-unicast)
+// host, a failed fetch and a non-2xx status all give null.
+export async function fetchPublicText(
+  url: string,
+  fetchImpl: FetchLike = fetch,
+  resolveHost: ResolveHost = defaultResolve,
+): Promise<string | null> {
+  const res = await fetchFile(url, fetchImpl, resolveHost);
+  return res?.ok ? res.text : null;
+}
+
 // robots.txt: 200 = rules, 4xx = no rules (allow all, stored as ""),
 // 5xx, network failure, refused destination or too many redirects = unknown (null),
 // so robots_allowed stays null.
