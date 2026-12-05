@@ -157,9 +157,9 @@ async function replaceSiteDay(tx: NodePgDatabase<Record<string, never>>, siteId:
     })
     .from(agentEvents)
     .where(and(eq(agentEvents.siteId, siteId), gte(agentEvents.ts, start), lt(agentEvents.ts, end)));
-  // Raw events may have expired; keep the stats that already exist.
-  if (raw.length === 0) return;
 
+  // Rebuild replaces the site's rows for the day. With no raw events the rollup is empty,
+  // so existing stats for that site-day are deleted and nothing is inserted.
   const hits: AgentHit[] = raw.map((row) => ({
     teamId: row.teamId,
     siteId: row.siteId,

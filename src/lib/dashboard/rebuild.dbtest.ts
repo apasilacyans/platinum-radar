@@ -99,6 +99,20 @@ test("catch-up leaves existing stats alone and fills site-days that have events 
   assert.equal((await statsFor(siteId, "2026-12-04")).length, 4);
 });
 
+test("rebuilding a day removes a site's stats rows when that site has no raw events that day", async () => {
+  const stale = await seedSite(db, "stale.example.com");
+  await pool.query(
+    `INSERT INTO daily_agent_stats (team_id, site_id, day, agent, category, verification, path, events, pageviews, visits, robots_violations, llms_hits)
+     VALUES ($1, $2, '2026-12-01', 'GPTBot', 'training_crawler', 'verified', NULL, 5, 5, 1, 0, 0)`,
+    [stale.team.id, stale.site.id],
+  );
+  assert.equal((await statsFor(stale.site.id, "2026-12-01")).length, 1);
+
+  assert.equal(await rebuildAgentDay(db, pool, "2026-12-01"), "rebuilt");
+
+  assert.equal((await statsFor(stale.site.id, "2026-12-01")).length, 0);
+});
+
 test("a held lock makes rebuild busy and lets catch-up and finalize return quietly", async () => {
   const client = await pool.connect();
   await client.query("SELECT pg_advisory_lock($1)", [AGENT_ROLLUP_LOCK]);
