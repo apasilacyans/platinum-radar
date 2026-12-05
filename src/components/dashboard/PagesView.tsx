@@ -31,7 +31,7 @@ export function PagesView({ paths, clicksNote, blind }: PagesReport) {
               <div className="flex flex-wrap items-baseline gap-x-4">
                 <span className="font-medium break-all">{p.path}</span>
                 <span>{p.pageviews} pageviews</span>
-                {p.averageScroll !== null ? <span>Average scroll {Math.round(p.averageScroll)}%</span> : null}
+                {p.averageScroll !== null ? <span>Average scroll {p.averageScroll}%</span> : null}
               </div>
               <p className="text-slate-600">
                 {p.agents.map((a) => `${a.agent} (${a.pageviews})`).join(", ")}
