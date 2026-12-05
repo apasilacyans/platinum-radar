@@ -118,3 +118,11 @@ test("every search param value counts, a path is classified once, and other site
     { topic: "other", count: 1 },
   ]);
 });
+
+test("a blank copy and an empty search value count as nothing, a non-empty copy still counts", async () => {
+  await seedEvent(main, "copy", "/z", { data: { text: "" } }, "GPTBot", "2026-12-02T10:00:00Z");
+  await seedEvent(main, "pageview", "/z?q=", {}, "GPTBot", "2026-12-02T10:00:00Z");
+  await seedEvent(main, "copy", "/z", { data: { text: "shop" } }, "GPTBot", "2026-12-02T10:00:00Z");
+  const report = await loadInterests(db, main, query({ from: "2026-12-02", to: "2026-12-02" }), NOW, 90);
+  assert.deepEqual(report.topics, [{ topic: "products", count: 1 }]);
+});

@@ -3,6 +3,7 @@ import { InstallWait } from "@/app/sites/[id]/InstallWait";
 import { PeoplePanel } from "@/app/sites/[id]/PeoplePanel";
 import type { Overview } from "@/lib/dashboard/overview";
 import type { DashboardQuery } from "@/lib/dashboard/range";
+import { sharePercents } from "@/lib/dashboard/shares";
 import type { HumanPanel } from "@/lib/human/queries";
 import { Nav } from "./Nav";
 import { RangeLinks } from "./RangeLinks";
@@ -75,7 +76,7 @@ export function OverviewView({
   shareLinks?: Links;
 }) {
   const maxVisits = Math.max(1, ...overview.days.flatMap((d) => d.categories.map((c) => c.visits)));
-  const totalShare = overview.verification.reduce((sum, v) => sum + v.visits, 0);
+  const verificationShares = sharePercents(overview.verification.map((v) => v.visits));
 
   return (
     <div className="space-y-8">
@@ -126,9 +127,9 @@ export function OverviewView({
           />
           <Ranked
             title="Verification"
-            rows={overview.verification.map((v) => ({
+            rows={overview.verification.map((v, i) => ({
               label: v.verification,
-              value: totalShare === 0 ? 0 : Math.round((v.visits / totalShare) * 100),
+              value: verificationShares[i],
             }))}
             empty="No agents in this range."
             suffix="%"

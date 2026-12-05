@@ -80,16 +80,30 @@ test("same-site children are followed and other hosts are ignored", async () => 
   assert.deepEqual(seen, ["https://example.com/sitemap.xml", "https://example.com/s1.xml"]);
 });
 
-test("a deadline that has already passed stops following children but still reads the root", async () => {
+const indexWithOneChild = `<sitemapindex><sitemap><loc>https://example.com/s1.xml</loc></sitemap></sitemapindex>`;
+
+test("a historical now does not by itself skip children", async () => {
   const seen: string[] = [];
   const fake = async (url: string) => {
     seen.push(url);
-    return new Response(
-      `<sitemapindex><sitemap><loc>https://example.com/s1.xml</loc></sitemap></sitemapindex>`,
-    );
+    return url.endsWith("/sitemap.xml") ? new Response(indexWithOneChild) : new Response(urlset("https://example.com/in"));
   };
-  const long = new Date(Date.now() - 10_000);
-  const out = await blindSpots("example.com", new Set(), fake, publicDns, long);
+  const pinned = new Date("2026-12-04T12:00:00Z");
+  const out = await blindSpots("example.com", new Set(), fake, publicDns, pinned);
+  assert.deepEqual(out, { paths: ["/in"] });
+  assert.deepEqual(seen, ["https://example.com/sitemap.xml", "https://example.com/s1.xml"]);
+});
+
+test("a deadline that has already passed stops following children but still reads the root", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-05T12:00:00Z") });
+  const seen: string[] = [];
+  const fake = async (url: string) => {
+    seen.push(url);
+    // Reading the root spends the whole 6 second budget.
+    t.mock.timers.tick(6_000);
+    return new Response(indexWithOneChild);
+  };
+  const out = await blindSpots("example.com", new Set(), fake, publicDns, new Date());
   assert.deepEqual(out, { paths: [] });
   assert.deepEqual(seen, ["https://example.com/sitemap.xml"]);
 });

@@ -100,7 +100,10 @@ export async function loadInterests(
       .from(e)
       .where(and(scoped, eq(e.type, "copy"), sql`${copyText} is not null`))
       .groupBy(copyText);
-    for (const row of copies) add(classifyTopic(row.text), row.count);
+    // A blank copy or an empty search value says nothing, so it is skipped, not counted as `other`.
+    for (const row of copies) {
+      if (row.text !== "") add(classifyTopic(row.text), row.count);
+    }
 
     // Only pageviews that carry a query string can hold a search param.
     const searches = await db
@@ -112,7 +115,9 @@ export async function loadInterests(
       const queryString = row.path.slice(row.path.indexOf("?") + 1).split("#")[0];
       const params = new URLSearchParams(queryString);
       for (const name of SEARCH_PARAMS) {
-        for (const value of params.getAll(name)) add(classifyTopic(value), row.count);
+        for (const value of params.getAll(name)) {
+          if (value !== "") add(classifyTopic(value), row.count);
+        }
       }
     }
   }

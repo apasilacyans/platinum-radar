@@ -42,8 +42,9 @@ function onSitePath(loc: string, domain: string): string | null {
 }
 
 // Reads https://{domain}/sitemap.xml, following same-site child sitemaps until 500 page URLs
-// are collected or 6 seconds have passed since `now`. The root is always read. A null body or
-// a throw anywhere (including a refused private host) means "unreadable".
+// are collected or 6 seconds have passed since the call started, measured on the same clock the
+// loop reads (Date.now()). The root is always read. `now` is kept for callers but does not set the
+// deadline. A null body or a throw anywhere (including a refused private host) means "unreadable".
 export async function blindSpots(
   domain: string,
   known: Set<string>,
@@ -52,7 +53,8 @@ export async function blindSpots(
   now: Date,
 ): Promise<{ paths: string[] } | { error: "unreadable" }> {
   try {
-    const deadline = now.getTime() + DEADLINE_MS;
+    const started = Date.now();
+    const deadline = started + DEADLINE_MS;
     const queue = [`https://${domain}/sitemap.xml`];
     const visited = new Set(queue);
     const pages = new Set<string>();
