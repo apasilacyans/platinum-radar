@@ -153,7 +153,11 @@ export function OverviewView({
         </div>
       </section>
 
-      {panel.seen ? <PeoplePanel panel={panel} heading={`People (${query.from} to ${query.to})`} /> : null}
+      {/* The owner sees InstallWait in place of the panel until the site has been seen. A share viewer
+          has no install block, so the panel always shows, with its own empty copy. */}
+      {panel.seen || !showInstall ? (
+        <PeoplePanel panel={panel} heading={`People (${query.from} to ${query.to})`} />
+      ) : null}
 
       {showShareLinks && shareLinks ? <ShareLinkList siteId={shareLinks.siteId} links={shareLinks.links} /> : null}
     </div>
