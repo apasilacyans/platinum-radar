@@ -32,13 +32,13 @@ const KEYWORDS: Record<Exclude<Topic, "other">, readonly string[]> = {
   policies: ["privacy", "terms", "policy", "legal"],
 };
 
-// Whole words only, so "planning" and "platinum" do not match "plan". Words are scanned left to
-// right and the first word that is a keyword decides the topic; no keyword means `other`.
+// Whole words only, so "planning" and "platinum" do not match "plan". Topics are tried in spec
+// order and the first topic with any keyword among the words wins ("contact pricing" is
+// pricing). Text with no keyword is `other`.
 export function classifyTopic(text: string): Topic {
-  for (const word of text.toLowerCase().split(/[^a-z0-9]+/)) {
-    for (const topic of TOPICS) {
-      if (topic !== "other" && KEYWORDS[topic].includes(word)) return topic;
-    }
+  const words = new Set(text.toLowerCase().split(/[^a-z0-9]+/));
+  for (const topic of TOPICS) {
+    if (topic !== "other" && KEYWORDS[topic].some((keyword) => words.has(keyword))) return topic;
   }
   return "other";
 }
