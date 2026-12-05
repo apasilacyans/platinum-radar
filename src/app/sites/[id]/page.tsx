@@ -1,30 +1,47 @@
 // src/app/sites/[id]/page.tsx
 import { notFound } from "next/navigation";
+import { OverviewView } from "@/components/dashboard/OverviewView";
 import { db } from "@/db";
 import { requireUser } from "@/lib/auth/current";
+import { loadOverview } from "@/lib/dashboard/overview";
+import { parseDashboardQuery } from "@/lib/dashboard/range";
 import { env } from "@/lib/env";
-import { humanPanel, lastDays } from "@/lib/human/queries";
-import { daysAgo, recentEvents, referralTotals } from "@/lib/sites/queries";
+import { humanPanel } from "@/lib/human/queries";
+import { listShareLinks } from "@/lib/share/links";
 import { getSite } from "@/lib/sites/repo";
 import { snippetTag } from "@/lib/sites/snippet-tag";
-import { InstallWait } from "./InstallWait";
-import { PeoplePanel } from "./PeoplePanel";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export default async function SitePage({ params }: { params: Promise<{ id: string }> }) {
+// Repeated keys keep the first value, like URLSearchParams.get would for the first occurrence.
+function toSearchParams(raw: Record<string, string | string[] | undefined>): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(raw)) {
+    const first = Array.isArray(value) ? value[0] : value;
+    if (first !== undefined) params.set(key, first);
+  }
+  return params;
+}
+
+export default async function SitePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const user = await requireUser();
   const { id } = await params;
   if (!UUID.test(id)) notFound();
   const site = await getSite(db(), user.teamId, id);
   if (!site) notFound();
 
-  const since = daysAgo(7).toISOString().slice(0, 10);
   const now = new Date();
-  const [events, referrals, panel] = await Promise.all([
-    recentEvents(db(), site.id),
-    referralTotals(db(), site.id, since),
-    humanPanel(db(), site.id, lastDays(now, 7)),
+  const query = parseDashboardQuery(toSearchParams(await searchParams), now);
+  const [overview, panel, links] = await Promise.all([
+    loadOverview(db(), { teamId: user.teamId, siteId: site.id }, query),
+    humanPanel(db(), site.id, { from: query.from, to: query.to }),
+    listShareLinks(db(), user.teamId, site.id),
   ]);
   const tag = snippetTag(env().APP_URL, site.publicKey);
   const robots = site.robotsTxt === null ? "could not be read" : site.robotsTxt === "" ? "none (everything allowed)" : "found";
@@ -38,65 +55,24 @@ export default async function SitePage({ params }: { params: Promise<{ id: strin
         </p>
       </div>
 
-      <section className="rounded-xl bg-white p-6 shadow">
-        <h2 className="mb-2 font-medium">Install</h2>
-        {panel.seen ? (
-          <pre className="overflow-x-auto rounded bg-slate-900 p-4 text-sm text-slate-100">{tag}</pre>
-        ) : (
-          <InstallWait siteId={site.id} tag={tag} since={now.toISOString()} />
-        )}
-      </section>
-
-      {panel.seen ? <PeoplePanel panel={panel} /> : null}
-
-      <section className="rounded-xl bg-white p-6 shadow">
-        <h2 className="mb-2 font-medium">Visitors sent by AI answers (last 7 days)</h2>
-        {referrals.length === 0 ? (
-          <p className="text-sm text-slate-600">None yet.</p>
-        ) : (
-          <ul className="text-sm">
-            {referrals.map((r) => (
-              <li key={r.source}>
-                {r.source}: {r.visits}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="rounded-xl bg-white p-6 shadow">
-        <h2 className="mb-4 font-medium">Latest agent events</h2>
-        {events.length === 0 ? (
-          <p className="text-sm text-slate-600">No agent events yet</p>
-        ) : (
-          <table className="w-full text-left text-sm">
-            <thead className="text-slate-500">
-              <tr>
-                <th className="py-2">Time (UTC)</th>
-                <th>Agent</th>
-                <th>Type</th>
-                <th>Label</th>
-                <th>Event</th>
-                <th>Path</th>
-                <th>Country</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {events.map((e, i) => (
-                <tr key={i}>
-                  <td className="py-2 whitespace-nowrap">{e.ts.toISOString().slice(0, 19).replace("T", " ")}</td>
-                  <td>{e.agent}</td>
-                  <td>{e.category.replace(/_/g, " ")}</td>
-                  <td>{e.verification}</td>
-                  <td>{e.type}</td>
-                  <td className="max-w-xs truncate">{e.path}</td>
-                  <td>{e.country ?? "?"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
+      <OverviewView
+        base={`/sites/${site.id}`}
+        query={query}
+        now={now}
+        overview={overview}
+        panel={panel}
+        showInstall
+        showShareLinks
+        install={{ siteId: site.id, tag, since: now.toISOString() }}
+        shareLinks={{
+          siteId: site.id,
+          links: links.map((l) => ({
+            id: l.id,
+            createdAt: l.createdAt.toISOString(),
+            revokedAt: l.revokedAt ? l.revokedAt.toISOString() : null,
+          })),
+        }}
+      />
     </main>
   );
 }

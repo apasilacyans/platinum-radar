@@ -81,7 +81,7 @@ function List({
   );
 }
 
-export function PeoplePanel({ panel }: { panel: HumanPanel }) {
+export function PeoplePanel({ panel, heading }: { panel: HumanPanel; heading: string }) {
   const { summary: s, previous: p } = panel;
   const empty = s.pageviews === 0 && panel.seen ? "No people in this range." : null;
   const devices = panel.devices.map((d) => ({
@@ -94,7 +94,7 @@ export function PeoplePanel({ panel }: { panel: HumanPanel }) {
 
   return (
     <section className="space-y-6 rounded-xl bg-white p-6 shadow">
-      <h2 className="font-medium">People (last 7 days)</h2>
+      <h2 className="font-medium">{heading}</h2>
       <div className="grid grid-cols-2 gap-6 md:grid-cols-5">
         <Stat
           label="Unique visitors"
