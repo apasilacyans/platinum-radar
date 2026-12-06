@@ -1,0 +1,7 @@
+# docker/Caddyfile
+# No trusted_proxies here on purpose: Caddy then replaces any X-Forwarded-For sent by the
+# client, and the app relies on that because it trusts the leftmost X-Forwarded-For entry.
+{$RADAR_DOMAIN} {
+	encode gzip
+	reverse_proxy app:3000
+}
