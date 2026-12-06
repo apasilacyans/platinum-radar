@@ -16,5 +16,6 @@ test("the owner sets up, adds a site, and sees the install snippet", async ({ pa
   await expect(page.getByTestId("secret-key")).toContainText("sk_");
 
   await page.getByRole("link", { name: "Open site" }).click();
-  await expect(page.getByText("No agent events yet")).toBeVisible();
+  // The overview shows this sentence under both Top agents and Verification, so take the first match.
+  await expect(page.getByText("No agents in this range.").first()).toBeVisible();
 });

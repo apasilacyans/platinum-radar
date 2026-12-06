@@ -8,6 +8,7 @@ import { refreshIpRanges } from "@/lib/agent-detect/ip-lists";
 import { AGENTS } from "@/lib/agent-detect/registry";
 import { startAsnLoad } from "@/lib/agent-detect/runtime";
 import { env } from "@/lib/env";
+import { catchUpAgentRollups, finalizeAgentYesterday, rebuildAgentDay } from "@/lib/dashboard/rebuild";
 import { catchUpHumanRollups, finalizeHumanYesterday, rebuildHumanDay } from "@/lib/human/rebuild";
 import { msUntilNextHourMinute, msUntilUtc } from "@/lib/human/schedule";
 
@@ -29,6 +30,7 @@ const runLater = (fn: () => void, ms: number) => {
 };
 
 const logHuman = (err: unknown) => console.error("human rollup failed", err);
+const logAgent = (err: unknown) => console.error("agent rollup failed", err);
 
 // Migration or partition failures reject so the server does not start on a broken schema.
 // The ASN dataset and vendor IP lists come from the network; they load in the background
@@ -52,6 +54,20 @@ export async function startup(deps: Partial<StartupDeps> = {}): Promise<void> {
     schedule(() => void daily().catch(logHuman).finally(armDaily), msUntilUtc(new Date(), 0, 20));
   armHourly();
   armDaily();
+
+  schedule(() => void catchUpAgentRollups(database, pg, new Date()).catch(logAgent), 0);
+  const armAgentHourly = () =>
+    schedule(
+      () => void rebuildAgentDay(database, pg, new Date().toISOString().slice(0, 10)).catch(logAgent).finally(armAgentHourly),
+      msUntilNextHourMinute(new Date(), 5),
+    );
+  const armAgentDaily = () =>
+    schedule(
+      () => void finalizeAgentYesterday(database, pg, new Date()).catch(logAgent).finally(armAgentDaily),
+      msUntilUtc(new Date(), 0, 15),
+    );
+  armAgentHourly();
+  armAgentDaily();
 
   void loadAsn(deps.dataDir ?? env().DATA_DIR).catch((err) => console.error("ASN dataset could not be loaded", err));
 
