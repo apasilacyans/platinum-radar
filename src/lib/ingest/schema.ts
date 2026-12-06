@@ -67,9 +67,40 @@ export const serverBatchSchema = z.object({
     .max(50),
 });
 
-export const collectBodySchema = z.discriminatedUnion("kind", [snippetBatchSchema, aiReferralSchema, serverBatchSchema]);
+const viewId = z.string().regex(/^[0-9a-f]{32}$/);
+const host = z.string().max(253).nullable();
+const utm = z.string().max(200).nullable();
+
+export const humanPageviewSchema = z.object({
+  kind: z.literal("human_pageview"),
+  key: publicKey,
+  viewId,
+  path,
+  referrerHost: host,
+  utmSource: utm,
+  utmMedium: utm,
+  utmCampaign: utm,
+});
+
+export const humanLeaveSchema = z.object({
+  kind: z.literal("human_leave"),
+  key: publicKey,
+  viewId,
+  engagedSeconds: z.number().int().min(0).max(1800),
+  verdict: z.enum(["human", "agent"]),
+});
+
+export const collectBodySchema = z.discriminatedUnion("kind", [
+  snippetBatchSchema,
+  aiReferralSchema,
+  serverBatchSchema,
+  humanPageviewSchema,
+  humanLeaveSchema,
+]);
 
 export type CollectBody = z.infer<typeof collectBodySchema>;
 export type SnippetBatch = z.infer<typeof snippetBatchSchema>;
 export type AiReferral = z.infer<typeof aiReferralSchema>;
 export type ServerBatch = z.infer<typeof serverBatchSchema>;
+export type HumanPageview = z.infer<typeof humanPageviewSchema>;
+export type HumanLeave = z.infer<typeof humanLeaveSchema>;

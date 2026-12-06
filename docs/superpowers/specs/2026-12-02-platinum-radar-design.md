@@ -4,7 +4,7 @@ Date: 2026-12-02
 
 ## Outcome
 
-A website owner adds Platinum Radar to their site and learns which AI agents visit, when, what they read, what they scroll and click, and what they seem to be looking for. It is a small Google Analytics for agents, not for people.
+A website owner adds Platinum Radar to their site and learns which AI agents visit, when, what they read, what they scroll and click, and what they seem to be looking for. It is a small Google Analytics for agents. A cookieless people panel sits beside it, specified in [2026-12-03-radar-human-analytics-design.md](./2026-12-03-radar-human-analytics-design.md). Where the two differ, the human spec wins.
 
 Platinum Radar is its own open-source repo (`platinum-radar`, AGPL-3.0). Anyone can self-host it with one `docker compose up`. Platinum runs the same code as a paid hosted version on Hetzner. Platinum's Neon database is never used.
 
@@ -12,7 +12,7 @@ Success looks like this:
 
 - A visit from a real GPTBot shows as **verified**. A request that says `GPTBot` from an IP outside OpenAI's published ranges shows as **spoofed**.
 - A headless Playwright session on a page with the snippet shows as a **likely browser agent**, with its pages, scroll depth, clicks, and copied text in order.
-- A human visitor on the same page causes zero network calls to Radar, unless they arrived from an AI answer, in which case one anonymous count is sent.
+- A human visitor sends two anonymous beacons per page view, and a third when they arrived from an AI answer. No cookies, no stored IP. The human spec defines the payload and the People panel.
 - A client opens a share link without logging in and sees which agents read which pages this week.
 - A client gets a Monday email with this week's agents, compared with last week.
 - A site the self-hoster runs on a €5 Hetzner server stays responsive at 2 million events a month.
@@ -48,6 +48,7 @@ Configuration is environment variables:
 | `RETENTION_DAYS` | `90` | raw events older than this are deleted |
 | `DETECTION_THRESHOLD` | `70` | snippet score needed before anything is sent |
 | `AI_REFERRALS` | `on` | `off` disables human AI-referral counts |
+| `HUMAN_ANALYTICS` | `on` | `off` discards human page-view and leave beacons |
 
 Hosted billing is not in this repo and not in this spec. Every tenant-owned table carries `team_id` from the first migration, so the hosted version runs this code unchanged.
 
@@ -63,7 +64,7 @@ Installed with:
 <script async src="{APP_URL}/a.js" data-site="pk_..."></script>
 ```
 
-`GET /a.js` returns the bundled snippet with `DETECTION_THRESHOLD` and `AI_REFERRALS` written in, `Cache-Control: public, max-age=3600`. Under 4 KB gzipped. No cookies, no `localStorage`, no `sessionStorage`. All code runs inside `try/catch`. It never throws into the host page and never logs to the console.
+`GET /a.js` returns the bundled snippet with `DETECTION_THRESHOLD`, `AI_REFERRALS`, and `HUMAN_ANALYTICS` written in, `Cache-Control: public, max-age=3600`. Under 5 KB gzipped (5120 bytes). No cookies, no `localStorage`, no `sessionStorage`. All code runs inside `try/catch`. It never throws into the host page and never logs to the console.
 
 **Step 1, static signals at load.** Each signal records its raw value and contributes weight to a 0 to 100 score:
 
@@ -90,7 +91,7 @@ The score is capped at 100. Weights live in one file and are tuned against recor
 | three or more scroll jumps of identical distance | 15 |
 | keystrokes less than 15 ms apart, five in a row | 25 |
 
-When the score reaches the threshold, the snippet starts sending and also sends everything buffered so far. When 20 seconds pass without reaching it, the buffer is dropped and the visitor is treated as human for the rest of the page view.
+When the score reaches the threshold, the snippet starts sending and also sends everything buffered so far. When 20 seconds pass without reaching it, the buffer is dropped and the visitor is treated as human for the rest of the page view. Human page-view and leave beacons follow the human spec, including the rule that a score already at the threshold skips the human page view.
 
 **Captured once the visitor is an agent:**
 
@@ -106,7 +107,7 @@ When the score reaches the threshold, the snippet starts sending and also sends 
 
 Events are batched and sent with `navigator.sendBeacon` every 5 seconds and on `pagehide`, falling back to `fetch` with `keepalive`.
 
-**Human visitors from AI answers.** When `AI_REFERRALS` is on and the visitor is human, and `document.referrer` is one of `chatgpt.com`, `chat.openai.com`, `perplexity.ai`, `claude.ai`, `gemini.google.com`, `copilot.microsoft.com`, or the landing URL has `utm_source` naming one of those, the snippet sends one `ai_referral` beacon: site key, landing path, source. No fingerprint, no visit ID, nothing else. The server increments a daily counter and does not store the IP. When `AI_REFERRALS` is `off`, the server also discards `ai_referral` events, so an old cached snippet cannot record them.
+**Human visitors from AI answers.** When `AI_REFERRALS` is on and the visitor is human, and `document.referrer` is one of `chatgpt.com`, `chat.openai.com`, `perplexity.ai`, `claude.ai`, `gemini.google.com`, `copilot.microsoft.com`, or the landing URL has `utm_source` naming one of those, the snippet sends one `ai_referral` beacon on top of the human page-view and leave beacons: site key, landing path, source. No fingerprint and no visit ID on that beacon. The server increments a daily counter and does not store the IP. When `AI_REFERRALS` is `off`, the server also discards `ai_referral` events, so an old cached snippet cannot record them.
 
 ### 2.2 Cloudflare Worker
 
@@ -255,7 +256,7 @@ Unit tests, no network:
 End to end:
 
 - Headless Playwright loads a test page with the snippet and is stored as `browser_agent` with pageview, scroll, and click events.
-- A test page with human-like input and an `ai_referral` referrer sends exactly one `ai_referral` request and nothing else.
+- A test page with human-like input sends one page view and one leave, plus one `ai_referral` when the referrer is an AI answer. The human spec lists the rest of the human tests.
 - The Worker, run in Miniflare, passes the origin response through unchanged when Radar is unreachable.
 
 ## Out of scope

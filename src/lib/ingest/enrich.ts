@@ -19,6 +19,7 @@ export type SiteContext = {
   domain: string;
   robots: RobotsGroup[] | null;
   llmsPaths: string[];
+  humanAnalytics: boolean;
 };
 
 export type EnrichContext = { site: SiteContext; ranges: RangeIndex; asn: AsnLookup; salt: string; now: Date };

@@ -45,6 +45,12 @@ test("a headless browser is stored as one likely browser agent session", async (
   const pageviews = await pool.query("SELECT count(*)::int AS n FROM agent_events WHERE site_id = $1 AND type = 'pageview'", [siteId]);
   expect(pageviews.rows[0].n).toBe(1);
 
+  // A headless session may insert a human row, then delete it when its score crosses
+  // the threshold. Wait for that delete: the count must end at 0.
+  await expect
+    .poll(async () => (await pool.query("SELECT count(*)::int AS n FROM human_pageviews WHERE site_id = $1", [siteId])).rows[0].n, { timeout: 15_000 })
+    .toBe(0);
+
   const first = await pool.query("SELECT raw FROM agent_events WHERE site_id = $1 AND raw ? 'fingerprint'", [siteId]);
   expect(first.rows.length).toBe(1);
 

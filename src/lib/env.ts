@@ -15,6 +15,7 @@ const schema = z.object({
   RETENTION_DAYS: z.coerce.number().int().positive().default(90),
   DETECTION_THRESHOLD: z.coerce.number().int().min(1).max(100).default(70),
   AI_REFERRALS: z.enum(["on", "off"]).default("on"),
+  HUMAN_ANALYTICS: z.enum(["on", "off"]).default("on"),
   DATA_DIR: z.string().min(1).default("./data"),
 });
 

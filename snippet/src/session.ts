@@ -1,7 +1,9 @@
 // snippet/src/session.ts
-// Privacy rule: nothing leaves the browser until the score reaches the
-// threshold. A visitor still below it after WATCH_MS is human: the buffer is
-// dropped, and at most one anonymous ai_referral count is sent.
+// Privacy rule: agent events stay in the buffer until the score reaches the
+// threshold. With humanAnalytics on, one anonymous pageview may leave first.
+// A visitor still below the threshold after WATCH_MS is human: the buffer is
+// dropped and at most one ai_referral is sent. A human leave is sent from end()
+// (pagehide); an agent leave goes out as soon as the threshold is crossed.
 import type { AiSource, Config, RadarEvent } from "./types";
 
 export const WATCH_MS = 20_000;
@@ -19,6 +21,15 @@ export type SessionOptions = {
   landingPath: string;
   send: (body: string) => void;
   setTimer: (fn: () => void, ms: number) => void;
+  human: {
+    viewId: string;
+    path: string;
+    referrerHost: string | null;
+    utmSource: string | null;
+    utmMedium: string | null;
+    utmCampaign: string | null;
+    engagedSeconds: () => number;
+  } | null;
 };
 
 export type Session = {
@@ -36,8 +47,24 @@ export function createSession(o: SessionOptions): Session {
   let buffer: RadarEvent[] = [];
   let metaSent = false;
   let referralSent = false;
+  let pageviewSent = false;
+  let leaveSent = false;
 
   const score = () => Math.min(100, o.staticScore + behaviourScore);
+
+  const sendLeave = (verdict: "human" | "agent") => {
+    if (!pageviewSent || leaveSent || !o.human) return;
+    leaveSent = true;
+    o.send(
+      JSON.stringify({
+        kind: "human_leave",
+        key: o.key,
+        viewId: o.human.viewId,
+        engagedSeconds: o.human.engagedSeconds(),
+        verdict,
+      }),
+    );
+  };
 
   const becomeHuman = () => {
     if (state !== "watching") return;
@@ -59,6 +86,22 @@ export function createSession(o: SessionOptions): Session {
     }
   };
 
+  if (o.config.humanAnalytics && o.human && state !== "agent") {
+    pageviewSent = true;
+    o.send(
+      JSON.stringify({
+        kind: "human_pageview",
+        key: o.key,
+        viewId: o.human.viewId,
+        path: o.human.path,
+        referrerHost: o.human.referrerHost,
+        utmSource: o.human.utmSource,
+        utmMedium: o.human.utmMedium,
+        utmCampaign: o.human.utmCampaign,
+      }),
+    );
+  }
+
   if (state === "watching") o.setTimer(becomeHuman, WATCH_MS);
 
   return {
@@ -70,12 +113,14 @@ export function createSession(o: SessionOptions): Session {
       behaviourSignals = signals;
       if (state === "watching" && score() >= o.config.threshold) {
         state = "agent";
+        sendLeave("agent");
         flush();
       }
     },
     flush,
     end() {
       if (state === "watching") becomeHuman();
+      if (state === "human") sendLeave("human");
       else flush();
     },
     state: () => state,

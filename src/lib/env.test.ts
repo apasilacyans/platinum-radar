@@ -40,3 +40,9 @@ test("rejects an unknown AI_REFERRALS value", () => {
 test("rejects a missing APP_URL", () => {
   assert.throws(() => parseEnv({ ...base, APP_URL: undefined }));
 });
+
+test("human analytics defaults to on and rejects unknown values", () => {
+  assert.equal(parseEnv(base).HUMAN_ANALYTICS, "on");
+  assert.equal(parseEnv({ ...base, HUMAN_ANALYTICS: "off" }).HUMAN_ANALYTICS, "off");
+  assert.throws(() => parseEnv({ ...base, HUMAN_ANALYTICS: "yes" }));
+});

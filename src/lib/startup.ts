@@ -2,12 +2,14 @@
 import type { Pool } from "pg";
 import { db, pool, type Db } from "@/db";
 import { runMigrations } from "@/db/migrate";
-import { ensurePartitions } from "@/db/partitions";
+import { ensureHumanPartitions, ensurePartitions } from "@/db/partitions";
 import { agentIpRanges } from "@/db/schema";
 import { refreshIpRanges } from "@/lib/agent-detect/ip-lists";
 import { AGENTS } from "@/lib/agent-detect/registry";
 import { startAsnLoad } from "@/lib/agent-detect/runtime";
 import { env } from "@/lib/env";
+import { catchUpHumanRollups, finalizeHumanYesterday, rebuildHumanDay } from "@/lib/human/rebuild";
+import { msUntilNextHourMinute, msUntilUtc } from "@/lib/human/schedule";
 
 type RefreshResult = { updated: string[]; failed: string[] };
 
@@ -26,16 +28,31 @@ const runLater = (fn: () => void, ms: number) => {
   setTimeout(fn, ms).unref();
 };
 
+const logHuman = (err: unknown) => console.error("human rollup failed", err);
+
 // Migration or partition failures reject so the server does not start on a broken schema.
 // The ASN dataset and vendor IP lists come from the network; they load in the background
 // and their failures are only logged. Daily and weekly refreshes arrive with the scheduler in Plan 4.
 export async function startup(deps: Partial<StartupDeps> = {}): Promise<void> {
   const database = deps.database ?? db();
+  const pg = deps.pool ?? pool();
   const loadAsn = deps.loadAsn ?? startAsnLoad;
   const refreshRanges = deps.refreshRanges ?? ((d: Db) => refreshIpRanges(d));
   const schedule = deps.schedule ?? runLater;
-  await runMigrations(deps.pool ?? pool());
+  await runMigrations(pg);
   await ensurePartitions(database, new Date());
+  await ensureHumanPartitions(database, new Date());
+
+  const hourly = () => rebuildHumanDay(database, pg, new Date().toISOString().slice(0, 10));
+  const daily = () => finalizeHumanYesterday(database, pg, new Date());
+  schedule(() => void catchUpHumanRollups(database, pg, new Date()).catch(logHuman), 0);
+  const armHourly = () =>
+    schedule(() => void hourly().catch(logHuman).finally(armHourly), msUntilNextHourMinute(new Date(), 5));
+  const armDaily = () =>
+    schedule(() => void daily().catch(logHuman).finally(armDaily), msUntilUtc(new Date(), 0, 20));
+  armHourly();
+  armDaily();
+
   void loadAsn(deps.dataDir ?? env().DATA_DIR).catch((err) => console.error("ASN dataset could not be loaded", err));
 
   const missing = await agentsWithoutRanges(database);

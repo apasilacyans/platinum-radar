@@ -1,6 +1,7 @@
 // src/db/schema.ts
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   date,
   index,
   integer,
@@ -46,6 +47,7 @@ export const sites = pgTable(
     robotsFetchedAt: timestamp("robots_fetched_at", { withTimezone: true }),
     llmsPaths: text("llms_paths").array().notNull().default(sql`'{}'::text[]`),
     reportRecipients: text("report_recipients").array().notNull().default(sql`'{}'::text[]`),
+    humanAnalytics: boolean("human_analytics").notNull().default(true),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("sites_team_domain").on(t.teamId, t.domain)],

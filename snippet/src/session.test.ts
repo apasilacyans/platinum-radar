@@ -9,7 +9,7 @@ function setup(overrides: Partial<SessionOptions> = {}) {
   let timer: { fn: () => void; ms: number } | null = null;
   let fingerprintCalls = 0;
   const session = createSession({
-    config: { endpoint: "https://radar.test/api/collect", threshold: 70, aiReferrals: true },
+    config: { endpoint: "https://radar.test/api/collect", threshold: 70, aiReferrals: true, humanAnalytics: false },
     key: "pk_test",
     staticScore: 0,
     agentHint: null,
@@ -24,6 +24,7 @@ function setup(overrides: Partial<SessionOptions> = {}) {
     setTimer: (fn, ms) => {
       timer = { fn, ms };
     },
+    human: null,
     ...overrides,
   });
   return { session, sent, fireTimer: () => timer?.fn(), timerMs: () => timer?.ms, fingerprintCalls: () => fingerprintCalls };
@@ -97,7 +98,7 @@ test("a late score increase after the human decision stays human", () => {
 });
 
 test("AI referrals switched off send nothing", () => {
-  const { sent, fireTimer } = setup({ aiSource: "chatgpt", config: { endpoint: "x", threshold: 70, aiReferrals: false } });
+  const { sent, fireTimer } = setup({ aiSource: "chatgpt", config: { endpoint: "x", threshold: 70, aiReferrals: false, humanAnalytics: false } });
   fireTimer();
   assert.equal(sent.length, 0);
 });
@@ -107,4 +108,104 @@ test("batches split at 50 events and the buffer stops at 200", () => {
   for (let i = 0; i < 250; i++) session.push(ev(i));
   session.updateBehaviour(30, {});
   assert.deepEqual(sent.map((b) => (b.events as unknown[]).length), [50, 50, 50, 50]);
+});
+
+test("a human sends a page view on load and the leave only when the page hides", () => {
+  let engaged = 4;
+  const { session, sent, fireTimer } = setup({
+    config: { endpoint: "https://radar.test/api/collect", threshold: 70, aiReferrals: true, humanAnalytics: true },
+    aiSource: "chatgpt",
+    human: {
+      viewId: "a".repeat(32),
+      path: "/menu",
+      referrerHost: "chatgpt.com",
+      utmSource: "chatgpt",
+      utmMedium: null,
+      utmCampaign: null,
+      engagedSeconds: () => engaged,
+    },
+  });
+  assert.equal(session.state(), "watching");
+  assert.equal(sent[0].kind, "human_pageview");
+  assert.equal(JSON.stringify(sent[0]).includes("fingerprint"), false);
+  fireTimer();
+  assert.deepEqual(
+    sent.map((body) => body.kind),
+    ["human_pageview", "ai_referral"],
+  );
+  engaged = 37;
+  session.end();
+  assert.deepEqual(
+    sent.map((body) => body.kind),
+    ["human_pageview", "ai_referral", "human_leave"],
+  );
+  assert.equal(sent[2].verdict, "human");
+  assert.equal(sent[2].engagedSeconds, 37);
+  session.end();
+  assert.equal(sent.length, 3);
+});
+
+test("hiding the page during the watch still sends the leave and the due referral", () => {
+  const { session, sent } = setup({
+    config: { endpoint: "https://radar.test/api/collect", threshold: 70, aiReferrals: true, humanAnalytics: true },
+    aiSource: "chatgpt",
+    human: {
+      viewId: "b".repeat(32),
+      path: "/menu",
+      referrerHost: null,
+      utmSource: null,
+      utmMedium: null,
+      utmCampaign: null,
+      engagedSeconds: () => 6,
+    },
+  });
+  session.end();
+  assert.deepEqual(
+    sent.map((body) => body.kind),
+    ["human_pageview", "ai_referral", "human_leave"],
+  );
+  assert.equal(sent[2].verdict, "human");
+  assert.equal(sent[2].engagedSeconds, 6);
+  session.end();
+  assert.equal(sent.length, 3);
+});
+
+test("a score already over the threshold sends no human beacon", () => {
+  const { sent } = setup({
+    staticScore: 100,
+    config: { endpoint: "https://radar.test/api/collect", threshold: 70, aiReferrals: false, humanAnalytics: true },
+    human: {
+      viewId: "a".repeat(32),
+      path: "/",
+      referrerHost: null,
+      utmSource: null,
+      utmMedium: null,
+      utmCampaign: null,
+      engagedSeconds: () => 1,
+    },
+  });
+  assert.equal(sent.length, 0);
+});
+
+test("crossing the threshold sends an agent leave and then the agent batch", () => {
+  const { session, sent } = setup({
+    staticScore: 50,
+    config: { endpoint: "https://radar.test/api/collect", threshold: 70, aiReferrals: false, humanAnalytics: true },
+    human: {
+      viewId: "a".repeat(32),
+      path: "/",
+      referrerHost: null,
+      utmSource: null,
+      utmMedium: null,
+      utmCampaign: null,
+      engagedSeconds: () => 8,
+    },
+  });
+  session.push(ev());
+  session.updateBehaviour(25, { clickWithoutPointer: true });
+  assert.deepEqual(
+    sent.map((body) => body.kind),
+    ["human_pageview", "human_leave", "snippet"],
+  );
+  assert.equal(sent[1].verdict, "agent");
 });

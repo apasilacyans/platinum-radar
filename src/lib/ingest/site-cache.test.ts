@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SiteRow } from "@/lib/sites/repo";
-import { createSiteCache } from "./site-cache";
+import { createSiteCache, toSiteContext } from "./site-cache";
 
 const row = (key: string) => ({ id: `site-${key}`, teamId: "team-1", domain: "example.com", robotsTxt: null, llmsPaths: [] }) as unknown as SiteRow;
 
@@ -115,4 +115,16 @@ test("peek returns known sites without loading, and refreshes stale ones in the 
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(loads, ["k", "gone-before", "k"]);
   assert.equal(cache.peek("k"), undefined, "a revoked key stops being served after the refresh");
+});
+
+test("the site context carries the human analytics switch", () => {
+  const ctx = toSiteContext({
+    id: "s",
+    teamId: "t",
+    domain: "example.com",
+    robotsTxt: null,
+    llmsPaths: [],
+    humanAnalytics: false,
+  } as never);
+  assert.equal(ctx.humanAnalytics, false);
 });
