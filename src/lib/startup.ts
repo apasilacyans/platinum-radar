@@ -9,6 +9,7 @@ import { AGENTS } from "@/lib/agent-detect/registry";
 import { startAsnLoad } from "@/lib/agent-detect/runtime";
 import { env } from "@/lib/env";
 import { catchUpAgentRollups, finalizeAgentYesterday, rebuildAgentDay } from "@/lib/dashboard/rebuild";
+import { deleteExpiredAgentEvents } from "@/lib/dashboard/retention";
 import { catchUpHumanRollups, finalizeHumanYesterday, rebuildHumanDay } from "@/lib/human/rebuild";
 import { msUntilNextHourMinute, msUntilUtc } from "@/lib/human/schedule";
 
@@ -21,6 +22,7 @@ export type StartupDeps = {
   loadAsn: (dataDir: string) => Promise<void>;
   refreshRanges: (database: Db) => Promise<RefreshResult>;
   schedule: (fn: () => void, ms: number) => void;
+  retain: (database: Db, pool: Pool, now: Date) => Promise<void>;
 };
 
 export const IP_RETRY_MS = 60_000;
@@ -41,6 +43,10 @@ export async function startup(deps: Partial<StartupDeps> = {}): Promise<void> {
   const loadAsn = deps.loadAsn ?? startAsnLoad;
   const refreshRanges = deps.refreshRanges ?? ((d: Db) => refreshIpRanges(d));
   const schedule = deps.schedule ?? runLater;
+  const retain =
+    deps.retain ??
+    ((database: Db, pg: Pool, now: Date) => deleteExpiredAgentEvents(database, pg, now, env().RETENTION_DAYS));
+  const logRetention = (err: unknown) => console.error("agent retention failed", err);
   await runMigrations(pg);
   await ensurePartitions(database, new Date());
   await ensureHumanPartitions(database, new Date());
@@ -68,6 +74,18 @@ export async function startup(deps: Partial<StartupDeps> = {}): Promise<void> {
     );
   armAgentHourly();
   armAgentDaily();
+
+  try {
+    await retain(database, pg, new Date());
+  } catch (err) {
+    logRetention(err);
+  }
+  const armRetention = () =>
+    schedule(
+      () => void retain(database, pg, new Date()).catch(logRetention).finally(armRetention),
+      msUntilUtc(new Date(), 1, 0),
+    );
+  armRetention();
 
   void loadAsn(deps.dataDir ?? env().DATA_DIR).catch((err) => console.error("ASN dataset could not be loaded", err));
 
