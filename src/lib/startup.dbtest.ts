@@ -83,6 +83,7 @@ function fakes(outcomes: Outcome[]) {
       schedule: (fn: () => void, ms: number) => {
         calls.scheduled.push({ fn, ms });
       },
+      retain: async () => {},
     },
   };
 }
