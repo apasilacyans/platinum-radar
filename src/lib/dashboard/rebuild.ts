@@ -72,6 +72,30 @@ export async function catchUpAgentRollups(db: Db, pool: Pool, now: Date): Promis
   });
 }
 
+// Fills site-days strictly before `before` that have raw events and no rollup row.
+// A site-day that already has a row is not selected, so its stored counts stay.
+export async function fillAgentDaysBefore(pool: Pool, before: Date): Promise<"filled" | "busy"> {
+  const result = await withAgentLock(pool, async (client) => {
+    const missing = await client.query<{ site_id: string; day: string }>(
+      `SELECT DISTINCT e.site_id, (e.ts AT TIME ZONE 'UTC')::date::text AS day
+       FROM agent_events e
+       WHERE e.ts < $1
+         AND NOT EXISTS (
+           SELECT 1 FROM daily_agent_stats d
+           WHERE d.site_id = e.site_id
+             AND d.day = (e.ts AT TIME ZONE 'UTC')::date
+         )
+       ORDER BY 2, 1`,
+      [before],
+    );
+    await replaceSiteDays(
+      client,
+      missing.rows.map((row) => ({ siteId: row.site_id, day: row.day })),
+    );
+  });
+  return result === "busy" ? "busy" : "filled";
+}
+
 export async function finalizeAgentYesterday(db: Db, pool: Pool, now: Date): Promise<void> {
   const yesterday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1));
   const day = utcDayString(yesterday);

@@ -5,7 +5,13 @@ import type { Pool } from "pg";
 import type { Db } from "@/db";
 import { agentEvents } from "@/db/events";
 import { freshTestDb, seedSite } from "@/test/db";
-import { AGENT_ROLLUP_LOCK, catchUpAgentRollups, finalizeAgentYesterday, rebuildAgentDay } from "./rebuild";
+import {
+  AGENT_ROLLUP_LOCK,
+  catchUpAgentRollups,
+  fillAgentDaysBefore,
+  finalizeAgentYesterday,
+  rebuildAgentDay,
+} from "./rebuild";
 
 let db: Db;
 let pool: Pool;
@@ -127,4 +133,33 @@ test("a held lock makes rebuild busy and lets catch-up and finalize return quiet
     client.release();
   }
   assert.equal((await statsFor(siteId, "2026-12-04")).length, 4);
+});
+
+test("filling days before a cutoff writes missing rollups and leaves an existing 7", async () => {
+  const kept = await seedSite(db, "kept-fill.example.com");
+  const missing = await seedSite(db, "missing-fill.example.com");
+  const later = await seedSite(db, "later-fill.example.com");
+  await pool.query(
+    `INSERT INTO daily_agent_stats (team_id, site_id, day, agent, category, verification, path, events, pageviews, visits, robots_violations, llms_hits)
+     VALUES ($1, $2, '2026-08-15', 'GPTBot', 'training_crawler', 'verified', NULL, 7, 7, 1, 0, 0)`,
+    [kept.team.id, kept.site.id],
+  );
+  await db.insert(agentEvents).values([
+    event(kept.team.id, kept.site.id, "2026-08-15T08:00:00Z", "/kept"),
+    event(missing.team.id, missing.site.id, "2026-08-15T09:00:00Z", "/missing"),
+    event(later.team.id, later.site.id, "2026-09-05T09:00:00Z", "/later"),
+  ]);
+
+  assert.equal(await fillAgentDaysBefore(pool, new Date("2026-09-05T00:00:00.000Z")), "filled");
+
+  const keptRows = await statsFor(kept.site.id, "2026-08-15");
+  assert.equal(keptRows.length, 1);
+  assert.equal(keptRows[0].pageviews, 7);
+  const filled = await statsFor(missing.site.id, "2026-08-15");
+  assert.equal(filled.find((r) => r.path === null).pageviews, 1);
+  assert.equal((await statsFor(later.site.id, "2026-09-05")).length, 0);
+  const raw = await pool.query("SELECT path FROM agent_events WHERE site_id = ANY($1::uuid[]) ORDER BY path", [
+    [kept.site.id, missing.site.id, later.site.id],
+  ]);
+  assert.deepEqual(raw.rows.map((r) => r.path), ["/kept", "/later", "/missing"]);
 });
