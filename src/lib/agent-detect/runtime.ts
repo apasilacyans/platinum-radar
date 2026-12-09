@@ -16,14 +16,27 @@ export function currentAsnLookup(): AsnLookup {
 
 export function startAsnLoad(dataDir: string): Promise<void> {
   const state = asnState();
-  state.loading ??= loadAsnLookup(dataDir)
+  state.loading ??= loadAsn(dataDir, new Date());
+  return state.loading;
+}
+
+// The weekly job forces a download. Passing a clock nine days ahead makes the
+// on-disk cache look older than its eight-day limit. Boot still uses the cache.
+export function reloadAsn(dataDir: string): Promise<void> {
+  const state = asnState();
+  state.loading = loadAsn(dataDir, new Date(Date.now() + 9 * 24 * 60 * 60 * 1000));
+  return state.loading;
+}
+
+function loadAsn(dataDir: string, now: Date): Promise<void> {
+  const state = asnState();
+  return loadAsnLookup(dataDir, { now })
     .then((lookup) => {
       state.lookup = lookup;
     })
     .catch((err) => {
       console.error("ASN dataset could not be loaded", err);
     });
-  return state.loading;
 }
 
 export function rangeIndexCache(db: Db, ttlMs = 10 * 60_000): () => Promise<RangeIndex> {

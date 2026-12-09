@@ -51,8 +51,28 @@ services:
       - caddy-config:/config
     depends_on:
       - app
+  # Nightly dump. It is not part of `docker compose up`.
+  # 0 4 * * * docker compose --profile backup run --rm backup
+  backup:
+    image: postgres:17-alpine
+    profiles: ["backup"]
+    restart: "no"
+    environment:
+      DATABASE_URL: postgres://radar:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env}@db:5432/radar
+      BACKUP_DIR: /backups
+      BACKUP_SFTP: ${BACKUP_SFTP:-}
+      KEEP: "14"
+    volumes:
+      - radar-backups:/backups
+      - ../scripts/backup.sh:/backup.sh:ro
+      - ../scripts/prune-dumps.sh:/prune-dumps.sh:ro
+    entrypoint: ["sh", "/backup.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
 volumes:
   radar-data:
   radar-db:
+  radar-backups:
   caddy-data:
   caddy-config:

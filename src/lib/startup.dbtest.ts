@@ -6,7 +6,7 @@ import { createDb, type Db } from "@/db";
 import { monthPartitions } from "@/db/partitions";
 import { agentIpRanges } from "@/db/schema";
 import { AGENTS } from "@/lib/agent-detect/registry";
-import { msUntilNextHourMinute, msUntilUtc } from "./human/schedule";
+import { nextWake, RADAR_JOBS } from "./jobs/clock";
 import { IP_RETRY_MS, startup } from "./startup";
 
 let db: Db;
@@ -24,41 +24,13 @@ const listAgents = AGENTS.filter((a) => a.ipListUrls.length > 0).map((a) => a.na
 const settle = () => new Promise((r) => setImmediate(r));
 const SLACK_MS = 1000;
 
-function assertHumanDelays(scheduled: { ms: number }[], now: Date) {
+function assertClock(scheduled: { ms: number }[], now: Date) {
   const delays = scheduled.map((s) => s.ms);
-  assert.ok(delays.includes(0), `catch-up at 0 ms, got ${delays.join(",")}`);
-  const hourly = msUntilNextHourMinute(now, 5);
-  const daily = msUntilUtc(now, 0, 20);
+  assert.equal(delays.filter((d) => d === 0).length, 2, `two catch-ups at 0 ms, got ${delays.join(",")}`);
+  const wake = nextWake(now, RADAR_JOBS);
   assert.ok(
-    delays.some((d) => d !== 0 && Math.abs(d - hourly) <= SLACK_MS),
-    `hourly delay near ${hourly}, got ${delays.join(",")}`,
-  );
-  assert.ok(
-    delays.some((d) => d !== 0 && Math.abs(d - daily) <= SLACK_MS),
-    `daily delay near ${daily}, got ${delays.join(",")}`,
-  );
-}
-
-function assertAgentDelays(scheduled: { ms: number }[], now: Date) {
-  const delays = scheduled.map((s) => s.ms);
-  assert.equal(delays.filter((d) => d === 0).length, 2, `second catch-up at 0 ms, got ${delays.join(",")}`);
-  const hourly = msUntilNextHourMinute(now, 5);
-  const daily = msUntilUtc(now, 0, 15);
-  assert.ok(
-    delays.filter((d) => d !== 0 && Math.abs(d - hourly) <= SLACK_MS).length >= 2,
-    `second hourly delay near ${hourly}, got ${delays.join(",")}`,
-  );
-  assert.ok(
-    delays.some((d) => d !== 0 && Math.abs(d - daily) <= SLACK_MS),
-    `agent daily delay near ${daily}, got ${delays.join(",")}`,
-  );
-}
-
-function assertRetentionDelay(scheduled: { ms: number }[], now: Date) {
-  const daily = msUntilUtc(now, 1, 0);
-  assert.ok(
-    scheduled.some((s) => Math.abs(s.ms - daily) <= SLACK_MS),
-    `retention delay near ${daily}, got ${scheduled.map((s) => s.ms).join(",")}`,
+    delays.some((d) => d !== IP_RETRY_MS && Math.abs(d - wake.ms) <= SLACK_MS),
+    `clock delay near ${wake.ms} (${wake.ids.join("+")}), got ${delays.join(",")}`,
   );
 }
 
@@ -118,9 +90,7 @@ test("startup migrates an empty database, creates partitions and survives a fail
     f.calls.scheduled.some((s) => s.ms === IP_RETRY_MS),
     "a rejected refresh is retried once",
   );
-  assertHumanDelays(f.calls.scheduled, now);
-  assertAgentDelays(f.calls.scheduled, now);
-  assertRetentionDelay(f.calls.scheduled, now);
+  assertClock(f.calls.scheduled, now);
 });
 
 test("startup refreshes when one list-bearing agent has no stored ranges", async () => {
@@ -130,10 +100,8 @@ test("startup refreshes when one list-bearing agent has no stored ranges", async
   await startup(f.deps);
   await settle();
   assert.equal(f.calls.refresh, 1);
-  assert.equal(f.calls.scheduled.length, 7, "a fully successful refresh does not retry IP lists");
-  assertHumanDelays(f.calls.scheduled, now);
-  assertAgentDelays(f.calls.scheduled, now);
-  assertRetentionDelay(f.calls.scheduled, now);
+  assert.equal(f.calls.scheduled.length, 3, "a fully successful refresh does not retry IP lists");
+  assertClock(f.calls.scheduled, now);
 });
 
 test("startup skips the IP refresh when every list-bearing agent has ranges", async () => {
@@ -143,10 +111,8 @@ test("startup skips the IP refresh when every list-bearing agent has ranges", as
   await startup(f.deps);
   await settle();
   assert.equal(f.calls.refresh, 0);
-  assert.equal(f.calls.scheduled.length, 7, "human timers still arm when IP lists are already present");
-  assertHumanDelays(f.calls.scheduled, now);
-  assertAgentDelays(f.calls.scheduled, now);
-  assertRetentionDelay(f.calls.scheduled, now);
+  assert.equal(f.calls.scheduled.length, 3, "the clock still arms when IP lists are already present");
+  assertClock(f.calls.scheduled, now);
 });
 
 test("failed agents get exactly one retry after 60 seconds", async () => {
@@ -160,9 +126,7 @@ test("failed agents get exactly one retry after 60 seconds", async () => {
   assert.equal(f.calls.refresh, 1);
   const retries = f.calls.scheduled.filter((s) => s.ms === IP_RETRY_MS);
   assert.ok(retries.length >= 1, "IP retry is still scheduled");
-  assertHumanDelays(f.calls.scheduled, now);
-  assertAgentDelays(f.calls.scheduled, now);
-  assertRetentionDelay(f.calls.scheduled, now);
+  assertClock(f.calls.scheduled, now);
   const before = f.calls.scheduled.length;
 
   retries[retries.length - 1].fn();
@@ -171,7 +135,7 @@ test("failed agents get exactly one retry after 60 seconds", async () => {
   assert.equal(f.calls.scheduled.length, before, "a failed retry is not retried again");
 });
 
-test("a thrown retention run still arms seven timers", async () => {
+test("a thrown retention run still arms the clock", async () => {
   await storeRangesFor(listAgents);
   const f = fakes([]);
   const now = new Date();
@@ -182,10 +146,8 @@ test("a thrown retention run still arms seven timers", async () => {
     },
   });
   await settle();
-  assert.equal(f.calls.scheduled.length, 7);
-  assertHumanDelays(f.calls.scheduled, now);
-  assertAgentDelays(f.calls.scheduled, now);
-  assertRetentionDelay(f.calls.scheduled, now);
+  assert.equal(f.calls.scheduled.length, 3);
+  assertClock(f.calls.scheduled, now);
 });
 
 test("startup rejects when migrations cannot run", async () => {

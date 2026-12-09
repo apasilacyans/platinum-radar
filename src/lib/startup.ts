@@ -8,10 +8,11 @@ import { refreshIpRanges } from "@/lib/agent-detect/ip-lists";
 import { AGENTS } from "@/lib/agent-detect/registry";
 import { startAsnLoad } from "@/lib/agent-detect/runtime";
 import { env } from "@/lib/env";
-import { catchUpAgentRollups, finalizeAgentYesterday, rebuildAgentDay } from "@/lib/dashboard/rebuild";
+import { catchUpAgentRollups } from "@/lib/dashboard/rebuild";
 import { deleteExpiredAgentEvents } from "@/lib/dashboard/retention";
-import { catchUpHumanRollups, finalizeHumanYesterday, rebuildHumanDay } from "@/lib/human/rebuild";
-import { msUntilNextHourMinute, msUntilUtc } from "@/lib/human/schedule";
+import { catchUpHumanRollups } from "@/lib/human/rebuild";
+import { nextWake, RADAR_JOBS } from "@/lib/jobs/clock";
+import { runJobs, type Retain } from "@/lib/jobs/run";
 
 type RefreshResult = { updated: string[]; failed: string[] };
 
@@ -22,7 +23,7 @@ export type StartupDeps = {
   loadAsn: (dataDir: string) => Promise<void>;
   refreshRanges: (database: Db) => Promise<RefreshResult>;
   schedule: (fn: () => void, ms: number) => void;
-  retain: (database: Db, pool: Pool, now: Date) => Promise<void>;
+  retain: Retain;
 };
 
 export const IP_RETRY_MS = 60_000;
@@ -36,7 +37,8 @@ const logAgent = (err: unknown) => console.error("agent rollup failed", err);
 
 // Migration or partition failures reject so the server does not start on a broken schema.
 // The ASN dataset and vendor IP lists come from the network; they load in the background
-// and their failures are only logged. Daily and weekly refreshes arrive with the scheduler in Plan 4.
+// and their failures are only logged. Repeating work is one clock: the soonest slot runs
+// every job due then, then the clock arms the slot after that.
 export async function startup(deps: Partial<StartupDeps> = {}): Promise<void> {
   const database = deps.database ?? db();
   const pg = deps.pool ?? pool();
@@ -51,43 +53,24 @@ export async function startup(deps: Partial<StartupDeps> = {}): Promise<void> {
   await ensurePartitions(database, new Date());
   await ensureHumanPartitions(database, new Date());
 
-  const hourly = () => rebuildHumanDay(database, pg, new Date().toISOString().slice(0, 10));
-  const daily = () => finalizeHumanYesterday(database, pg, new Date());
   schedule(() => void catchUpHumanRollups(database, pg, new Date()).catch(logHuman), 0);
-  const armHourly = () =>
-    schedule(() => void hourly().catch(logHuman).finally(armHourly), msUntilNextHourMinute(new Date(), 5));
-  const armDaily = () =>
-    schedule(() => void daily().catch(logHuman).finally(armDaily), msUntilUtc(new Date(), 0, 20));
-  armHourly();
-  armDaily();
-
   schedule(() => void catchUpAgentRollups(database, pg, new Date()).catch(logAgent), 0);
-  const armAgentHourly = () =>
-    schedule(
-      () => void rebuildAgentDay(database, pg, new Date().toISOString().slice(0, 10)).catch(logAgent).finally(armAgentHourly),
-      msUntilNextHourMinute(new Date(), 5),
-    );
-  const armAgentDaily = () =>
-    schedule(
-      () => void finalizeAgentYesterday(database, pg, new Date()).catch(logAgent).finally(armAgentDaily),
-      msUntilUtc(new Date(), 0, 15),
-    );
-  armAgentHourly();
-  armAgentDaily();
 
   try {
     await retain(database, pg, new Date());
   } catch (err) {
     logRetention(err);
   }
-  const armRetention = () =>
-    schedule(
-      () => void retain(database, pg, new Date()).catch(logRetention).finally(armRetention),
-      msUntilUtc(new Date(), 1, 0),
-    );
-  armRetention();
+  const dataDir = deps.dataDir ?? env().DATA_DIR;
+  const armClock = () => {
+    const wake = nextWake(new Date(), RADAR_JOBS);
+    schedule(() => {
+      void runJobs(wake.ids, { database, pool: pg, now: new Date(), dataDir, retain }).finally(armClock);
+    }, wake.ms);
+  };
+  armClock();
 
-  void loadAsn(deps.dataDir ?? env().DATA_DIR).catch((err) => console.error("ASN dataset could not be loaded", err));
+  void loadAsn(dataDir).catch((err) => console.error("ASN dataset could not be loaded", err));
 
   const missing = await agentsWithoutRanges(database);
   if (missing.length === 0) return;

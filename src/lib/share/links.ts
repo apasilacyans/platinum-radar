@@ -11,11 +11,12 @@ export async function createShareLink(
   teamId: string,
   siteId: string,
   appUrl: string,
+  expiresAt: Date | null = null,
 ): Promise<{ id: string; url: string; token: string }> {
   const token = randomBytes(24).toString("base64url");
   const [row] = await db
     .insert(shareLinks)
-    .values({ teamId, siteId, tokenHash: hashKey(token), expiresAt: null })
+    .values({ teamId, siteId, tokenHash: hashKey(token), expiresAt })
     .returning({ id: shareLinks.id });
   return { id: row.id, url: `${appUrl.replace(/\/+$/, "")}/s/${token}`, token };
 }
