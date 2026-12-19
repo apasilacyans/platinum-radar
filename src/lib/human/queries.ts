@@ -22,6 +22,7 @@ export type HumanPanel = {
     engagedSeconds: number;
   };
   previous: HumanPanel["summary"];
+  previousAgents: number;
   days: { day: string; humans: number; agents: number }[];
   pages: { label: string; pageviews: number }[];
   sources: { label: string; pageviews: number }[];
@@ -108,7 +109,8 @@ export async function humanPanel(db: Db, siteId: string, range: { from: string; 
   const pageviewsCountries = sql<number>`sum(${humanDailyCountries.pageviews})::int`;
   const pageviewsDevices = sql<number>`sum(${humanDailyDevices.pageviews})::int`;
 
-  const [currentRows, previousRows, pageRows, sourceRows, countryRows, deviceRows, agentRows, seenResult] =
+  const prevStart = new Date(`${previous.from}T00:00:00.000Z`);
+  const [currentRows, previousRows, pageRows, sourceRows, countryRows, deviceRows, agentRows, previousAgentRows, seenResult] =
     await Promise.all([
       db
         .select()
@@ -196,6 +198,17 @@ export async function humanPanel(db: Db, siteId: string, range: { from: string; 
           ),
         )
         .groupBy(agentDay),
+      db
+        .select({ agents: sql<number>`count(*)::int` })
+        .from(agentEvents)
+        .where(
+          and(
+            eq(agentEvents.siteId, siteId),
+            eq(agentEvents.type, "pageview"),
+            gte(agentEvents.ts, prevStart),
+            lt(agentEvents.ts, start),
+          ),
+        ),
       db.execute<{ seen: boolean }>(sql`SELECT EXISTS (SELECT 1 FROM human_pageviews WHERE site_id = ${siteId}) AS seen`),
     ]);
 
@@ -223,6 +236,7 @@ export async function humanPanel(db: Db, siteId: string, range: { from: string; 
   return {
     summary: sumDaily(currentRows),
     previous: sumDaily(previousRows),
+    previousAgents: previousAgentRows[0]?.agents ?? 0,
     days,
     pages: topLabeled(
       pageRows.map((row) => ({

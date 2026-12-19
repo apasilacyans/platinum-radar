@@ -1,5 +1,4 @@
 // src/app/s/[token]/pages/page.tsx
-import { Nav } from "@/components/dashboard/Nav";
 import { PagesView } from "@/components/dashboard/PagesView";
 import { RangeLinks } from "@/components/dashboard/RangeLinks";
 import { db } from "@/db";
@@ -24,10 +23,8 @@ export default async function SharePagesPage({
   const report = await loadPages(db(), scope, query, now, env().RETENTION_DAYS);
 
   return (
-    <main className="space-y-6">
-      <Nav base={base} query={query} active="Pages" />
-      <RangeLinks pathname={`${base}/pages`} query={query} now={now} />
-      <PagesView {...report} />
+    <main>
+      <PagesView {...report} range={<RangeLinks pathname={`${base}/pages`} query={query} now={now} />} />
     </main>
   );
 }

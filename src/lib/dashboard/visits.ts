@@ -14,7 +14,11 @@ type Scope = { teamId: string; siteId: string };
 
 export type VisitStep = { ts: Date; elapsedMs: number; type: string; label: string };
 
-export type VisitReport = { kind: "older" } | { kind: "visits"; visitIds: string[]; steps: VisitStep[] };
+export type VisitSummary = { visitId: string; agent: string; at: Date };
+
+export type VisitReport =
+  | { kind: "older" }
+  | { kind: "visits"; visitIds: string[]; visits: VisitSummary[]; steps: VisitStep[] };
 
 function dayStart(day: string): Date {
   return new Date(`${day}T00:00:00.000Z`);
@@ -60,7 +64,12 @@ export async function loadVisits(
 
   // Most recently active visits first; the id breaks ties so the order is stable.
   const visitRows = await db
-    .select({ visitId: e.visitId })
+    .select({
+      visitId: e.visitId,
+      at: lastTs,
+      // The latest event names the visit. A visit is one agent.
+      agent: sql<string>`(array_agg(${e.agent} ORDER BY ${e.ts} DESC))[1]`,
+    })
     .from(e)
     .where(
       and(
@@ -75,10 +84,11 @@ export async function loadVisits(
     .groupBy(e.visitId)
     .orderBy(desc(lastTs), asc(e.visitId))
     .limit(VISIT_LIMIT);
-  const visitIds = visitRows.map((r) => r.visitId);
+  const visits = visitRows.map((row) => ({ visitId: row.visitId, agent: row.agent, at: row.at }));
+  const visitIds = visits.map((row) => row.visitId);
 
   const open = query.visit !== null && visitIds.includes(query.visit) ? query.visit : visitIds[0];
-  if (open === undefined) return { kind: "visits", visitIds, steps: [] };
+  if (open === undefined) return { kind: "visits", visitIds, visits, steps: [] };
 
   const rows = await db
     .select({ id: e.id, ts: e.ts, type: e.type, path: e.path, raw: e.raw })
@@ -92,5 +102,5 @@ export async function loadVisits(
     type: r.type,
     label: label(r.type, r.path, r.raw),
   }));
-  return { kind: "visits", visitIds, steps };
+  return { kind: "visits", visitIds, visits, steps };
 }

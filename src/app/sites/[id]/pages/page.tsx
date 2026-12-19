@@ -1,6 +1,5 @@
 // src/app/sites/[id]/pages/page.tsx
 import { notFound } from "next/navigation";
-import { Nav } from "@/components/dashboard/Nav";
 import { PagesView } from "@/components/dashboard/PagesView";
 import { RangeLinks } from "@/components/dashboard/RangeLinks";
 import { db } from "@/db";
@@ -47,11 +46,8 @@ export default async function PagesPage({
   );
 
   return (
-    <main className="space-y-6">
-      <h1 className="text-2xl font-semibold">{site.domain}</h1>
-      <Nav base={base} query={query} active="Pages" />
-      <RangeLinks pathname={`${base}/pages`} query={query} now={now} />
-      <PagesView {...report} />
+    <main>
+      <PagesView {...report} range={<RangeLinks pathname={`${base}/pages`} query={query} now={now} />} />
     </main>
   );
 }

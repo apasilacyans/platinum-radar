@@ -15,7 +15,7 @@ type Props = {
 export function AuthForm({ action, title, intro, submitLabel, passwordAutoComplete }: Props) {
   const [state, formAction, pending] = useActionState(action, { error: null });
   return (
-    <main className="mx-auto mt-24 max-w-sm rounded-xl bg-white p-8 shadow">
+    <main className="mx-auto mt-24 max-w-sm rounded-2xl border border-line bg-white p-8 shadow-[var(--shadow-card)]">
       <h1 className="text-xl font-semibold">{title}</h1>
       <p className="mt-2 text-sm text-slate-600">{intro}</p>
       <form action={formAction} className="mt-6 space-y-4">
@@ -32,7 +32,7 @@ export function AuthForm({ action, title, intro, submitLabel, passwordAutoComple
             {state.error}
           </p>
         )}
-        <button disabled={pending} className="w-full rounded bg-slate-900 py-2 text-white disabled:opacity-50">
+        <button disabled={pending} className="w-full rounded-lg bg-ink py-2 text-white disabled:opacity-50">
           {submitLabel}
         </button>
       </form>

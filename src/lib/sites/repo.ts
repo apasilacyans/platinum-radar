@@ -52,6 +52,15 @@ export async function findSiteBySecretKey(db: Db, key: string): Promise<SiteRow 
   return row ?? null;
 }
 
+export async function findSiteByDomain(db: Db, teamId: string, domain: string): Promise<SiteRow | null> {
+  const [row] = await db
+    .select()
+    .from(sites)
+    .where(and(eq(sites.teamId, teamId), eq(sites.domain, domain)))
+    .limit(1);
+  return row ?? null;
+}
+
 export async function getSite(db: Db, teamId: string, siteId: string): Promise<SiteRow | null> {
   const [row] = await db
     .select()

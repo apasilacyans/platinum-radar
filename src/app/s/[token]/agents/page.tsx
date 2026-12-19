@@ -1,6 +1,5 @@
 // src/app/s/[token]/agents/page.tsx
 import { AgentsView } from "@/components/dashboard/AgentsView";
-import { Nav } from "@/components/dashboard/Nav";
 import { RangeLinks } from "@/components/dashboard/RangeLinks";
 import { db } from "@/db";
 import { loadAgents } from "@/lib/dashboard/agents";
@@ -23,10 +22,13 @@ export default async function ShareAgentsPage({
   const agents = await loadAgents(db(), scope, query);
 
   return (
-    <main className="space-y-6">
-      <Nav base={base} query={query} active="Agents" />
-      <RangeLinks pathname={`${base}/agents`} query={query} now={now} />
-      <AgentsView base={base} query={query} agents={agents} />
+    <main>
+      <AgentsView
+        base={base}
+        query={query}
+        agents={agents}
+        range={<RangeLinks pathname={`${base}/agents`} query={query} now={now} />}
+      />
     </main>
   );
 }

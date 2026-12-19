@@ -3,15 +3,25 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { InstallGuide } from "@/app/sites/InstallGuide";
 
 const POLL_MS = 3_000;
 const GIVE_UP_MS = 5 * 60_000;
 
 // `since` is the server time the page rendered, so a visit between render and mount is not missed.
-export function InstallWait({ siteId, tag, since }: { siteId: string; tag: string; since: string }) {
+export function InstallWait({
+  siteId,
+  domain,
+  tag,
+  since,
+}: {
+  siteId: string;
+  domain: string;
+  tag: string;
+  since: string;
+}) {
   const router = useRouter();
   const [gaveUp, setGaveUp] = useState(false);
-  const [copied, setCopied] = useState(false);
   const done = useRef(false);
 
   const check = useCallback(async () => {
@@ -40,20 +50,12 @@ export function InstallWait({ siteId, tag, since }: { siteId: string; tag: strin
     };
   }, [gaveUp, check]);
 
-  async function copy() {
-    await navigator.clipboard.writeText(tag);
-    setCopied(true);
-  }
-
   return (
-    <div className="space-y-3">
-      <pre className="overflow-x-auto rounded bg-slate-900 p-4 text-sm text-slate-100">{tag}</pre>
-      <button type="button" onClick={copy} className="rounded bg-slate-900 px-3 py-1 text-sm text-white">
-        {copied ? "Copied" : "Copy"}
-      </button>
+    <div className="space-y-4">
+      <InstallGuide domain={domain} tag={tag} />
       {gaveUp ? (
         <div className="space-y-2">
-          <p className="text-sm text-slate-600">Load the site with the snippet installed.</p>
+          <p className="text-sm text-slate-600">Open the website after the tag is on it.</p>
           <button
             type="button"
             onClick={() => void check()}

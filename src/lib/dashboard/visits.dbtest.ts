@@ -125,7 +125,7 @@ test("filters narrow the visit list", async () => {
   const claude = await loadVisits(db, main, query({ agent: "ClaudeBot" }), NOW, 90);
   assert.equal(claude.kind === "visits" && claude.visitIds.join(), "v4");
   const none = await loadVisits(db, main, query({ verification: "spoofed" }), NOW, 90);
-  assert.deepEqual(none, { kind: "visits", visitIds: [], steps: [] });
+  assert.deepEqual(none, { kind: "visits", visitIds: [], visits: [], steps: [] });
 });
 
 test("another site's visits and same-id events are not shown", async () => {

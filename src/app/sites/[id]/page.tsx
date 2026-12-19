@@ -5,11 +5,9 @@ import { db } from "@/db";
 import { requireUser } from "@/lib/auth/current";
 import { loadOverview } from "@/lib/dashboard/overview";
 import { parseDashboardQuery } from "@/lib/dashboard/range";
-import { env } from "@/lib/env";
 import { humanPanel } from "@/lib/human/queries";
 import { listShareLinks } from "@/lib/share/links";
 import { getSite } from "@/lib/sites/repo";
-import { snippetTag } from "@/lib/sites/snippet-tag";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -43,27 +41,18 @@ export default async function SitePage({
     humanPanel(db(), site.id, { from: query.from, to: query.to }),
     listShareLinks(db(), user.teamId, site.id),
   ]);
-  const tag = snippetTag(env().APP_URL, site.publicKey);
   const robots = site.robotsTxt === null ? "could not be read" : site.robotsTxt === "" ? "none (everything allowed)" : "found";
 
   return (
     <main className="space-y-8">
-      <div>
-        <h1 className="text-2xl font-semibold">{site.domain}</h1>
-        <p className="mt-1 text-sm text-slate-600">
-          robots.txt: {robots} · llms.txt links: {site.llmsPaths.length}
-        </p>
-      </div>
-
       <OverviewView
         base={`/sites/${site.id}`}
         query={query}
         now={now}
         overview={overview}
         panel={panel}
-        showInstall
+        note={`robots.txt: ${robots} · llms.txt links: ${site.llmsPaths.length}`}
         showShareLinks
-        install={{ siteId: site.id, tag, since: now.toISOString() }}
         shareLinks={{
           siteId: site.id,
           links: links.map((l) => ({

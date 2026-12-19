@@ -1,24 +1,28 @@
 // src/components/dashboard/InterestsView.tsx
 import type { InterestsReport } from "@/lib/dashboard/interests";
+import { PageIntro } from "./PageIntro";
+import { RankBars } from "./RankBars";
 
 // Renders the InterestsReport only. Topics always show (path counts survive retention);
 // when the raw events are gone a note says so instead of hiding the list.
-export function InterestsView({ report }: { report: InterestsReport }) {
+export function InterestsView({ report, range }: { report: InterestsReport; range?: React.ReactNode }) {
   return (
-    <div className="space-y-4">
-      {report.rawNote === "older" ? <p className="text-sm text-slate-600">Older than retention.</p> : null}
-      {report.topics.length === 0 ? (
-        <p className="text-sm text-slate-600">No interests in this range.</p>
-      ) : (
-        <ul className="space-y-1 text-sm">
-          {report.topics.map((t) => (
-            <li key={t.topic} className="flex gap-4">
-              <span className="w-24 shrink-0 font-medium">{t.topic}</span>
-              <span className="text-slate-600">{t.count}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+    <div className="space-y-6">
+      <PageIntro
+        title="Interests"
+        lede="Topics agents looked at, taken from the paths they fetched. A higher count means more fetches in that topic."
+      />
+      {range}
+      {report.rawNote === "older" ? (
+        <p className="text-sm text-muted">The individual fetches are older than the kept history. The topic counts remain.</p>
+      ) : null}
+      <section className="rounded-2xl border border-line bg-white p-6 shadow-[var(--shadow-card)]">
+        <RankBars
+          title="Topics"
+          rows={report.topics.map((topic) => ({ label: topic.topic, value: topic.count }))}
+          empty="No interests in this range."
+        />
+      </section>
     </div>
   );
 }

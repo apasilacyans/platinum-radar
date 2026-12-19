@@ -5,7 +5,7 @@ import type { Pool } from "pg";
 import type { Db } from "@/db";
 import { teams } from "@/db/schema";
 import { freshTestDb, seedSite } from "@/test/db";
-import { createSite, findSiteByPublicKey, findSiteBySecretKey, getSite, SiteExistsError } from "./repo";
+import { createSite, findSiteByDomain, findSiteByPublicKey, findSiteBySecretKey, getSite, SiteExistsError } from "./repo";
 
 let db: Db;
 let pool: Pool;
@@ -22,11 +22,12 @@ test("finds a site by either key; the secret is stored only as a hash", async ()
 });
 
 test("the same domain twice in one team is refused", async () => {
-  const { team } = await seedSite(db, "dupe.example");
+  const { team, site } = await seedSite(db, "dupe.example");
   await assert.rejects(
     createSite(db, { teamId: team.id, domain: "dupe.example", robotsTxt: null, robotsFetchedAt: null, llmsPaths: [] }),
     SiteExistsError,
   );
+  assert.equal((await findSiteByDomain(db, team.id, "dupe.example"))?.id, site.id);
 });
 
 test("domains are normalised, so www and case variants collide", async () => {

@@ -1,2 +1,34 @@
 /* src/app/globals.css */
 @import "tailwindcss";
+
+@theme inline {
+  --color-canvas: #ffffff;
+  --color-surface: #f8fafc;
+  --color-ink: #0f172a;
+  --color-muted: #64748b;
+  --color-line: #e5e7eb;
+  --color-cyan: #06b6d4;
+  --color-cyan-deep: #0891b2;
+  --font-sans: var(--font-inter);
+  --font-display: var(--font-plus-jakarta);
+  --font-mono: var(--font-jetbrains-mono);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px rgba(6, 182, 212, 0.06);
+}
+
+body {
+  background-color: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display), ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+pre,
+code {
+  font-family: var(--font-mono), ui-monospace, monospace;
+}

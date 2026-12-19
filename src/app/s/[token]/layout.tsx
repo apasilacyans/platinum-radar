@@ -1,6 +1,7 @@
 // src/app/s/[token]/layout.tsx
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { Chrome } from "@/components/dashboard/Chrome";
 import { db } from "@/db";
 import { getSite } from "@/lib/sites/repo";
 import { shareScope } from "./scope";
@@ -9,8 +10,7 @@ import { shareScope } from "./scope";
 export const metadata: Metadata = { robots: { index: false, follow: false }, referrer: "no-referrer" };
 
 // Read-only shell for a share link: no logout form, no site list, no install snippet, no share controls.
-// Nav and RangeLinks need the page's query and active section, which a layout cannot see,
-// so each page renders them with base `/s/${token}`.
+// The section links read the URL, so they keep the current date range.
 export default async function ShareLayout({
   children,
   params,
@@ -23,13 +23,9 @@ export default async function ShareLayout({
   const site = await getSite(db(), scope.teamId, scope.siteId);
   if (!site) notFound();
   return (
-    <div className="mx-auto max-w-5xl px-6 py-8">
-      <header className="mb-8">
-        <p className="text-lg font-semibold">Platinum Radar</p>
-        <h1 className="mt-4 text-2xl font-semibold">{site.domain}</h1>
-        <p className="mt-1 text-sm text-slate-600">Shared view, read only</p>
-      </header>
+    <Chrome footer={<p>Shared view, read only · {site.domain}</p>}>
+      <h1 className="mb-6 text-3xl font-semibold">{site.domain}</h1>
       {children}
-    </div>
+    </Chrome>
   );
 }

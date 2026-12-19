@@ -31,7 +31,6 @@ export default async function ShareOverviewPage({
         now={now}
         overview={overview}
         panel={panel}
-        showInstall={false}
         showShareLinks={false}
       />
     </main>

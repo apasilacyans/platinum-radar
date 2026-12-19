@@ -1,7 +1,6 @@
 // src/app/sites/[id]/interests/page.tsx
 import { notFound } from "next/navigation";
 import { InterestsView } from "@/components/dashboard/InterestsView";
-import { Nav } from "@/components/dashboard/Nav";
 import { RangeLinks } from "@/components/dashboard/RangeLinks";
 import { db } from "@/db";
 import { requireUser } from "@/lib/auth/current";
@@ -47,11 +46,8 @@ export default async function InterestsPage({
   );
 
   return (
-    <main className="space-y-6">
-      <h1 className="text-2xl font-semibold">{site.domain}</h1>
-      <Nav base={base} query={query} active="Interests" />
-      <RangeLinks pathname={`${base}/interests`} query={query} now={now} />
-      <InterestsView report={report} />
+    <main>
+      <InterestsView report={report} range={<RangeLinks pathname={`${base}/interests`} query={query} now={now} />} />
     </main>
   );
 }

@@ -4,8 +4,9 @@
 import Link from "next/link";
 import { useActionState } from "react";
 import { createSiteAction, type CreateSiteState } from "../actions";
+import { InstallGuide } from "../InstallGuide";
 
-const initial: CreateSiteState = { error: null, created: null };
+const initial: CreateSiteState = { error: null, existingId: null, created: null };
 
 export function NewSiteForm() {
   const [state, formAction, pending] = useActionState(createSiteAction, initial);
@@ -15,19 +16,9 @@ export function NewSiteForm() {
     return (
       <div className="space-y-6 rounded-xl bg-white p-6 shadow">
         <p>
-          <strong>{created.domain}</strong> is added. Paste this tag into every page, just before <code>&lt;/body&gt;</code>:
+          <strong>{created.domain}</strong> is added.
         </p>
-        <pre data-testid="snippet-tag" className="overflow-x-auto rounded bg-slate-900 p-4 text-sm text-slate-100">
-          {created.tag}
-        </pre>
-        <div>
-          <p className="text-sm">
-            Secret key for the Cloudflare Worker and WordPress plugin. It is shown <strong>only once</strong>, so store it now:
-          </p>
-          <pre data-testid="secret-key" className="mt-2 overflow-x-auto rounded bg-amber-50 p-4 text-sm">
-            {created.secretKey}
-          </pre>
-        </div>
+        <InstallGuide domain={created.domain} tag={created.tag} />
         <Link href={`/sites/${created.id}`} className="inline-block rounded bg-slate-900 px-4 py-2 text-sm text-white">
           Open site
         </Link>
@@ -43,7 +34,12 @@ export function NewSiteForm() {
       </label>
       {state.error && (
         <p role="alert" className="text-sm text-red-600">
-          {state.error}
+          {state.error}{" "}
+          {state.existingId && (
+            <Link href={`/sites/${state.existingId}`} className="font-medium underline">
+              Open it
+            </Link>
+          )}
         </p>
       )}
       <button disabled={pending} className="rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50">

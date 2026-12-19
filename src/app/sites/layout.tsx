@@ -1,22 +1,25 @@
 // src/app/sites/layout.tsx
-import Link from "next/link";
+import { Chrome } from "@/components/dashboard/Chrome";
+import { db } from "@/db";
 import { logoutAction } from "@/lib/auth/actions";
 import { requireUser } from "@/lib/auth/current";
+import { listSites } from "@/lib/sites/repo";
 
 export default async function SitesLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
+  const sites = await listSites(db(), user.teamId);
   return (
-    <div className="mx-auto max-w-5xl px-6 py-8">
-      <header className="mb-8 flex items-center justify-between">
-        <Link href="/sites" className="text-lg font-semibold">
-          Platinum Radar
-        </Link>
-        <form action={logoutAction} className="flex items-center gap-3 text-sm text-slate-600">
-          <span>{user.email}</span>
+    <Chrome
+      sites={sites.map((site) => ({ id: site.id, domain: site.domain }))}
+      brandHref="/sites"
+      footer={
+        <form action={logoutAction} className="space-y-2">
+          <p className="truncate">{user.email}</p>
           <button className="underline">Log out</button>
         </form>
-      </header>
+      }
+    >
       {children}
-    </div>
+    </Chrome>
   );
 }

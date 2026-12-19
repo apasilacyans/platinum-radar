@@ -1,19 +1,14 @@
 // src/components/dashboard/Nav.tsx
 import Link from "next/link";
 import { dashboardHref, type DashboardQuery } from "@/lib/dashboard/range";
-
-const SECTIONS = [
-  { label: "Overview", path: "" },
-  { label: "Agents", path: "/agents" },
-  { label: "Pages", path: "/pages" },
-  { label: "Visits", path: "/visits" },
-  { label: "Interests", path: "/interests" },
-] as const;
+import { ownerSections, shareSections } from "./sections";
 
 // Every link carries the current query so the range and filters survive a click.
-// `base` is `/sites/<id>` for the owner and `/s/<token>` for a share viewer; neither has an install route.
+// `base` is `/sites/<id>` for the owner and `/s/<token>` for a share viewer.
+// Install is owner-only: a share viewer must not see the snippet.
 export function navLinks(base: string, query: DashboardQuery): { label: string; href: string }[] {
-  return SECTIONS.map((s) => ({ label: s.label, href: dashboardHref(`${base}${s.path}`, query) }));
+  const sections = base.startsWith("/s/") ? shareSections : ownerSections;
+  return sections.map((s) => ({ label: s.label, href: dashboardHref(`${base}${s.path}`, query) }));
 }
 
 export function Nav({ base, query, active }: { base: string; query: DashboardQuery; active: string }) {

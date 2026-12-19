@@ -1,7 +1,6 @@
 // src/app/sites/[id]/agents/page.tsx
 import { notFound } from "next/navigation";
 import { AgentsView } from "@/components/dashboard/AgentsView";
-import { Nav } from "@/components/dashboard/Nav";
 import { RangeLinks } from "@/components/dashboard/RangeLinks";
 import { db } from "@/db";
 import { requireUser } from "@/lib/auth/current";
@@ -40,11 +39,13 @@ export default async function AgentsPage({
   const agents = await loadAgents(db(), { teamId: user.teamId, siteId: site.id }, query);
 
   return (
-    <main className="space-y-6">
-      <h1 className="text-2xl font-semibold">{site.domain}</h1>
-      <Nav base={base} query={query} active="Agents" />
-      <RangeLinks pathname={`${base}/agents`} query={query} now={now} />
-      <AgentsView base={base} query={query} agents={agents} />
+    <main>
+      <AgentsView
+        base={base}
+        query={query}
+        agents={agents}
+        range={<RangeLinks pathname={`${base}/agents`} query={query} now={now} />}
+      />
     </main>
   );
 }

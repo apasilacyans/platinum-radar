@@ -1,6 +1,5 @@
 // src/app/sites/[id]/visits/page.tsx
 import { notFound } from "next/navigation";
-import { Nav } from "@/components/dashboard/Nav";
 import { RangeLinks } from "@/components/dashboard/RangeLinks";
 import { VisitsView } from "@/components/dashboard/VisitsView";
 import { db } from "@/db";
@@ -47,11 +46,13 @@ export default async function VisitsPage({
   );
 
   return (
-    <main className="space-y-6">
-      <h1 className="text-2xl font-semibold">{site.domain}</h1>
-      <Nav base={base} query={query} active="Visits" />
-      <RangeLinks pathname={`${base}/visits`} query={query} now={now} />
-      <VisitsView report={report} pathname={`${base}/visits`} query={query} />
+    <main>
+      <VisitsView
+        report={report}
+        pathname={`${base}/visits`}
+        query={query}
+        range={<RangeLinks pathname={`${base}/visits`} query={query} now={now} />}
+      />
     </main>
   );
 }

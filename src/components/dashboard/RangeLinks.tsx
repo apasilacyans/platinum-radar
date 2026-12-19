@@ -26,7 +26,11 @@ export function RangeLinks({ pathname, query, now }: { pathname: string; query: 
               key={days}
               href={dashboardHref(pathname, { ...query, ...range, visit: null })}
               aria-current={active ? "true" : undefined}
-              className={active ? "rounded bg-slate-900 px-2 py-1 text-white" : "rounded bg-slate-100 px-2 py-1"}
+              className={
+                active
+                  ? "rounded-full bg-ink px-3 py-1 text-white"
+                  : "rounded-full bg-white px-3 py-1 text-muted ring-1 ring-line hover:text-ink"
+              }
             >
               {days} days
             </Link>
@@ -37,13 +41,13 @@ export function RangeLinks({ pathname, query, now }: { pathname: string; query: 
         {kept.map(([name, value]) => (value === null ? null : <input key={name} type="hidden" name={name} value={value} />))}
         <label className="flex items-center gap-1">
           From
-          <input type="date" name="from" defaultValue={query.from} max={today} required className="rounded border px-1" />
+          <input type="date" name="from" defaultValue={query.from} max={today} required className="rounded-lg border border-line bg-white px-2 py-1" />
         </label>
         <label className="flex items-center gap-1">
           To
-          <input type="date" name="to" defaultValue={query.to} max={today} required className="rounded border px-1" />
+          <input type="date" name="to" defaultValue={query.to} max={today} required className="rounded-lg border border-line bg-white px-2 py-1" />
         </label>
-        <button type="submit" className="rounded bg-slate-100 px-2 py-1">
+        <button type="submit" className="rounded-full bg-ink px-3 py-1 text-white">
           Apply
         </button>
       </form>

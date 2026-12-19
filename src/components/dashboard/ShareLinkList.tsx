@@ -47,7 +47,7 @@ export function ShareLinkList({ siteId, links }: { siteId: string; links: Link[]
   return (
     <section className="space-y-3 rounded-xl bg-white p-6 shadow">
       <div className="flex items-center justify-between">
-        <h2 className="font-medium">Share links</h2>
+        <h2 className="font-display text-lg font-semibold tracking-tight">Share links</h2>
         <button type="button" onClick={create} disabled={busy} className="rounded bg-slate-900 px-3 py-1 text-sm text-white disabled:opacity-50">
           Create share link
         </button>
