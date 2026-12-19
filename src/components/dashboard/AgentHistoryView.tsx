@@ -1,8 +1,10 @@
 // src/components/dashboard/AgentHistoryView.tsx
 import Link from "next/link";
+import { PanelCard } from "@/app/sites/[id]/PeoplePanel";
 import type { AgentHistory } from "@/lib/dashboard/agents";
 import { dashboardHref, type DashboardQuery } from "@/lib/dashboard/range";
 import { shortDay, shortStamp } from "./day-label";
+import { IconBadge } from "./Icons";
 import { PageIntro } from "./PageIntro";
 
 export function AgentHistoryView({
@@ -27,48 +29,55 @@ export function AgentHistoryView({
       {range}
       {history.kind === "visits" ? (
         history.visits.length === 0 ? (
-          <p className="text-sm text-muted">No sessions in this range.</p>
+          <PanelCard>
+            <p className="text-sm text-muted">No sessions in this range.</p>
+          </PanelCard>
         ) : (
-          <ul className="overflow-hidden rounded-2xl border border-line bg-white shadow-[var(--shadow-card)]">
-            {history.visits.map((visit) => (
-              <li key={visit.visitId} className="border-b border-line last:border-b-0">
-                <Link
-                  href={dashboardHref(`${base}/visits`, { ...query, visit: visit.visitId })}
-                  className="flex items-baseline justify-between gap-4 px-4 py-3 text-sm hover:bg-surface"
-                >
-                  <span className="font-medium">{shortStamp(visit.startedAt)}</span>
-                  <span className="text-xs text-muted">Open the session</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <PanelCard>
+            <div className="mb-3 flex items-center gap-2">
+              <IconBadge name="visits" tint="amber" size="sm" />
+              <h2 className="font-display text-base font-semibold tracking-tight text-ink">Sessions</h2>
+              <span className="ml-auto text-sm tabular-nums text-muted">{history.visits.length}</span>
+            </div>
+            <ul data-scroll="list" className="max-h-[32rem] space-y-1 overflow-y-auto">
+              {history.visits.map((visit) => (
+                <li key={visit.visitId}>
+                  <Link
+                    href={dashboardHref(`${base}/visits`, { ...query, visit: visit.visitId })}
+                    className="flex items-baseline justify-between gap-4 rounded-xl px-3 py-2.5 text-sm hover:bg-surface"
+                  >
+                    <span className="font-medium text-ink">{shortStamp(visit.startedAt)}</span>
+                    <span className="text-xs font-medium text-violet-600">Open the session</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </PanelCard>
         )
       ) : (
-        <section className="rounded-2xl border border-line bg-white p-6 shadow-[var(--shadow-card)]">
+        <PanelCard>
+          <div className="mb-3 flex items-center gap-2">
+            <IconBadge name="visits" tint="amber" size="sm" />
+            <h2 className="font-display text-base font-semibold tracking-tight text-ink">Daily totals</h2>
+            <span className="ml-auto text-sm tabular-nums text-muted">{history.days.length}</span>
+          </div>
           <p className="text-sm text-muted">These dates are older than the kept history, so each session is gone.</p>
           {history.days.length === 0 ? (
             <p className="mt-4 text-sm text-muted">No visits in this range.</p>
           ) : (
-            <table className="mt-4 w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-line text-xs text-muted">
-                  <th className="py-2 pr-4 font-medium">Day</th>
-                  <th className="py-2 pr-4 font-medium">Visits</th>
-                  <th className="py-2 font-medium">Page views</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.days.map((day) => (
-                  <tr key={day.day} className="border-b border-line last:border-b-0">
-                    <td className="py-3 pr-4">{shortDay(day.day)}</td>
-                    <td className="py-3 pr-4 tabular-nums">{day.visits}</td>
-                    <td className="py-3 tabular-nums">{day.pageviews}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <ul data-scroll="list" className="mt-4 max-h-[32rem] space-y-3 overflow-y-auto">
+              {history.days.map((day) => (
+                <li key={day.day} className="flex items-baseline justify-between gap-4 text-sm">
+                  <span className="text-ink">{shortDay(day.day)}</span>
+                  <span className="tabular-nums text-muted">
+                    {day.visits} {day.visits === 1 ? "visit" : "visits"} · {day.pageviews}{" "}
+                    {day.pageviews === 1 ? "page view" : "page views"}
+                  </span>
+                </li>
+              ))}
+            </ul>
           )}
-        </section>
+        </PanelCard>
       )}
     </div>
   );
